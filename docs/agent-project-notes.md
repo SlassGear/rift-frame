@@ -27,3 +27,10 @@
 ## 打包
 
 桌面包里的 Python 只装 `desktop/locks/cpu.txt`（由 `cpu.in` 编译）。`src/` 中会被 Studio 加载的代码新增第三方 import 时，要么加进 CPU 锁，要么改用已有依赖。原因：PR CI 的 `cpu-package` 不启动打包后的应用，缺依赖只会在发版构建或用户机器上暴露；0.3.0 的第一次构建就因缺 `cv2` 失败。
+
+## 删除旧的 Release
+
+- 删 GitHub 上的旧 Release 前，先看当前版本的 `src/rift_frame/data/tela.lock.json` 还从哪些 Release 下载，并先问用户。`v0.4.1`（只剩 FFmpeg 两个文件）和 `tela-v0.5.26-rtx20` 仍在用，不能删。
+- 每个版本的 GPU 运行包放在它自己的 Release 里，删掉它，还在用那一版的人就不能再安装 GPU 环境。
+
+原因：删除不可撤回，而这些依赖只写在锁文件里，很容易漏看。
