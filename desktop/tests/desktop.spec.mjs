@@ -73,6 +73,11 @@ async function seedLibrary(data,ids=['test-hero'],index) {
 // Starts a project from the drawn character's case, in the folder the next folder dialog returns.
 const useTemplate=page=>page.locator('[data-library-id=test-hero] .library-template').filter({visible:true}).click();
 const openExample=page=>page.getByRole('button',{name:'Open the Test Hero sample',exact:true}).click();
+async function selectMotionTemplate(page,value) {
+  const select=page.getByLabel('Motion template',{exact:true});
+  if(!await select.isVisible())await page.getByRole('button',{name:/^Motion preset:/}).click();
+  await select.selectOption(value);
+}
 // Opaque frames of a figure on a magenta key, and the same figure cut out, as a matting tool would return it.
 async function opaqueFrames(folder,count=8) {
   const raw=path.join(folder,'raw'), matted=path.join(folder,'matted');
@@ -412,7 +417,7 @@ test('a library template, Mini rails, direction overrides and saved card layout'
     const dest=path.join(root,'hero');
     await mkdir(dest);
     await pickFolder(app,dest);
-    await page.getByLabel('Motion template',{exact:true}).selectOption('original');
+    await selectMotionTemplate(page,'original');
     await useTemplate(page);
     await expect.poll(async()=>(await state(page)).project?.library_origin?.id).toBe('test-hero');
     const snapshot=(await state(page)).project;
@@ -669,7 +674,7 @@ test('processes, previews and exports a native 64 px sprite without changing the
     app=await launch(data);
     const page=await app.firstWindow();
     await pickFolder(app,target);
-    await page.getByLabel('Motion template',{exact:true}).selectOption('original');
+    await selectMotionTemplate(page,'original');
     await page.getByRole('button',{name:'New project (your own character)'}).click();
     await expect(card(page,'design')).toBeVisible();
     const files=['000','001'].map(i=>fileURLToPath(new URL('./fixtures/walk-S/'+i+'.png',import.meta.url)));
@@ -807,7 +812,7 @@ test('one direction unlocks the same card, and external PNGs can start independe
     app=await launch(data);
     const page=await app.firstWindow();
     await pickFolder(app,target);
-    await page.getByLabel('Motion template',{exact:true}).selectOption('original');
+    await selectMotionTemplate(page,'original');
     await page.getByRole('button',{name:'New project (your own character)'}).click();
     await expect(card(page,'design')).toBeVisible();
     const walk=(await state(page)).project.action_nodes[0];
@@ -951,7 +956,7 @@ test('removed versions, clips, images and task records leave the lists and can c
     const errors=[];
     page.on('pageerror',error=>errors.push(String(error)));
     await pickFolder(app,target);
-    await page.getByLabel('Motion template',{exact:true}).selectOption('original');
+    await selectMotionTemplate(page,'original');
     await page.getByRole('button',{name:'New project (your own character)'}).click();
     await expect(card(page,'design')).toBeVisible();
     await page.evaluate(()=>{window.asked=[];window.confirm=message=>{window.asked.push(message);return true;};});
@@ -1492,7 +1497,7 @@ test('a failed pixel render explains which frame edge touches the crop',async({}
     app=await launch(data);
     const page=await app.firstWindow();
     await pickFolder(app,target);
-    await page.getByLabel('Motion template',{exact:true}).selectOption('original');
+    await selectMotionTemplate(page,'original');
     await page.getByRole('button',{name:'New project (your own character)'}).click();
     await expect(card(page,'design')).toBeVisible();
     await picks(app,files);
@@ -2337,9 +2342,17 @@ test('the case library filters by theme and motion, and keeps saved and imported
     const library=page.getByRole('region',{name:'Case library'});
     const theme=library.getByRole('group',{name:'Theme'}), motion=library.getByRole('group',{name:'Motion'});
     const cards=library.locator('[data-library-id]');
-    // Without a filter the cases stand on one shelf per theme; test-whale has no placement and goes to Other.
+    // Without a filter the cases stand on one shelf per theme; filters and license details start collapsed.
+    await expect(theme).toBeHidden();
+    const heroCard=library.locator('[data-library-id=test-hero]');
+    await expect(heroCard.locator('.library-details')).toHaveCount(0);
+    await heroCard.getByRole('button',{name:'Details and license for Test Hero',exact:true}).click();
+    await expect(heroCard.locator('.library-details')).toBeVisible();
+    await heroCard.getByRole('button',{name:'Details and license for Test Hero',exact:true}).click();
+    await expect(heroCard.locator('.library-details')).toHaveCount(0);
     await expect(library.getByRole('region',{name:'Original characters'}).locator('[data-library-id]')).toHaveCount(2);
     await expect(library.getByRole('region',{name:'Other'}).locator('[data-library-id=test-whale]')).toHaveCount(1);
+    await library.getByRole('button',{name:/^Filters/}).click();
     await theme.getByRole('button',{name:/^Dungeon fantasy/}).click();
     await expect(cards).toHaveCount(2);
     await expect(motion.getByRole('button',{name:/^Idle/})).toBeDisabled();
@@ -2390,6 +2403,7 @@ test('the case library filters by theme and motion, and keeps saved and imported
 
     await page.getByRole('button',{name:'New project',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'New project'});
+    await expect(dialog.locator('.dialog-max-toggle')).toBeVisible();
     await dialog.getByRole('tab',{name:/My cases/}).click();
     await picks(app,[path.join(output,'cases-test-r2.h3share.zip')]);
     await dialog.getByRole('button',{name:'Import share…'}).click();
@@ -2397,6 +2411,10 @@ test('the case library filters by theme and motion, and keeps saved and imported
     await expect(mine).toHaveCount(2);
     await expect(dialog.getByText(/^Imported ·/)).toBeVisible();
     await expect(dialog.getByText(/^From your project · saved/)).toBeVisible();
+    const importedCard=mine.filter({hasText:'Imported'});
+    await expect(importedCard.getByText('Test fixture')).toHaveCount(0);
+    await importedCard.getByRole('button',{name:/^Details and license for/}).click();
+    await expect(importedCard.getByText(/Test studio · Test fixture/)).toBeVisible();
     await page.screenshot({path:testInfo.outputPath('my-cases.png'),animations:'disabled'});
 
     const imported=mine.filter({hasText:'Imported'});
@@ -2612,6 +2630,8 @@ test('a recommended library template keeps the case\'s own motions, directions a
     app=await launch(profile);
     const page=await app.firstWindow();
     await pickFolder(app,target);
+    await expect(page.getByRole('button',{name:'动作预设：推荐',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'动作预设：推荐',exact:true}).click();
     await expect(page.getByLabel('动作模板',{exact:true})).toHaveValue('recommended');
     await useTemplate(page);
     await expect.poll(async()=>(await state(page)).project?.library_origin?.id).toBe('test-hero');
@@ -2911,7 +2931,7 @@ async function clipWithEditor(root, tool) {
     RIFT_FRAME_CADENCE_URL:'https://127.0.0.1:9/studio-manifest.json'});
   const page=await app.firstWindow();
   await pickFolder(app,target);
-  await page.getByLabel('Motion template',{exact:true}).selectOption('original');
+  await selectMotionTemplate(page,'original');
   await page.getByRole('button',{name:'New project (your own character)'}).click();
   await expect(card(page,'design')).toBeVisible();
   const files=[];
@@ -3083,7 +3103,7 @@ test('palette post-processing is off by default, edits rules live, keeps profile
     const errors=[];
     page.on('pageerror',error=>errors.push(String(error)));
     await pickFolder(app,target);
-    await page.getByLabel('Motion template',{exact:true}).selectOption('original');
+    await selectMotionTemplate(page,'original');
     await page.getByRole('button',{name:'New project (your own character)'}).click();
     await expect(card(page,'design')).toBeVisible();
     const files=['000','001'].map(i=>fileURLToPath(new URL('./fixtures/walk-S/'+i+'.png',import.meta.url)));
@@ -3241,7 +3261,7 @@ test('cadence is off by default, single animations override it visibly and previ
     // The smallest screen the app is checked on.
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setContentSize(1024,700));
     await pickFolder(app,target);
-    await page.getByLabel('Motion template',{exact:true}).selectOption('original');
+    await selectMotionTemplate(page,'original');
     await page.getByRole('button',{name:'New project (your own character)'}).click();
     await expect(card(page,'design')).toBeVisible();
     const files=[];
