@@ -3,8 +3,12 @@ export type PostRule = {id:string; from:string; range:number; action:'merge'|'ke
 export type PostColor = {rgb:string; locked:boolean; merge?:string};
 export const extractKeys = ['accent_share','accent_dist','hue_dist','hue_deg','min_chroma','accent_slots','fringe_px','fringe_ratio'] as const;
 export type ExtractKey = typeof extractKeys[number];
+export type SampleMode = 'sprite' | 'mode_vote' | 'edge_snapped';
+export type DespillMode = 'off' | 'auto' | 'green' | 'magenta';
 export type PostMapping = {lightness_weight:number; accent_protect:boolean; accent_cover:number; protect_share:number;
-  outline_lightness:number; merge_threshold:number; despeckle:boolean; accent_radius:number};
+  outline_lightness:number; merge_threshold:number; despeckle:boolean; accent_radius:number;
+  sample_mode:SampleMode; edge_snap_warp:boolean; despill:DespillMode; despill_max_px:number;
+  temporal_lock:boolean; temporal_motion_max:number; temporal_tv_max:number; temporal_hysteresis:boolean};
 export type PostProfile = {schema:1; name:string; rules:PostRule[]; mapping:PostMapping;
   palette:{source:'auto'|'fixed'; count:number|'auto'; colors:PostColor[]; exclude:string[]; extract:Record<ExtractKey,number>}};
 export type PaletteEntry = {rgb:string; share:number; locked:boolean; accent:boolean; merge?:string};

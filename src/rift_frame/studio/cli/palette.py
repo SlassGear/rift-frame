@@ -113,7 +113,7 @@ def export_profile(args, session):
 
 
 def add_source(q):
-    q.add_argument("--profile", help="Saved palette profile, by id or name; auto is built in")
+    q.add_argument("--profile", help="Saved or built-in palette profile, by id or name (built-in: auto, crisp-pixel, edge-pixel, clean-key)")
     q.add_argument("--profile-file", type=path, help="Profile JSON, for example one edited after `post show --profile-out`")
     q.add_argument("--sample", action="append", metavar="IMAGE",
                    help="Take the palette from this image id or project-relative PNG. Repeatable")

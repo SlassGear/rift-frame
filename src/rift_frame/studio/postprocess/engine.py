@@ -4,6 +4,7 @@ The pixel step keeps its own sampling and edges. This pass only recolours: it ma
 character palette (with user rules first), then restores small accent colours (blush, eyes, gems) in cells where
 the original-resolution frame shows them clearly. Outline-dark colours are never overwritten nor inserted.
 """
+from collections import deque
 import copy
 import hashlib
 import json
@@ -20,7 +21,13 @@ EXTRACT_LIMITS = {
 MAPPING_LIMITS = {
     "lightness_weight": (0.5, 3.0), "accent_cover": (0.1, 0.9), "outline_lightness": (0.0, 0.7),
     "merge_threshold": (0.0, 30.0), "protect_share": (0.0, 0.2), "accent_radius": (2.0, 30.0),
+    "despill_max_px": (1, 64), "temporal_motion_max": (0.5, 15.0), "temporal_tv_max": (0.1, 0.9),
 }
+MAPPING_INT = frozenset({"despill_max_px"})
+MAPPING_BOOL = ("accent_protect", "despeckle", "edge_snap_warp", "temporal_lock", "temporal_hysteresis")
+SAMPLE_MODES = ("sprite", "mode_vote", "edge_snapped")
+DESPILL_MODES = ("off", "auto", "green", "magenta")
+MAPPING_ENUMS = {"sample_mode": SAMPLE_MODES, "despill": DESPILL_MODES}
 COUNT_LIMITS = (4, 64)
 RULE_RANGE = (0.0, 40.0)
 MAX_RULES = 64
@@ -38,9 +45,39 @@ AUTO = {
                     "accent_slots": 0.25, "fringe_px": 2, "fringe_ratio": 0.6},
     },
     "rules": [],
-    "mapping": {"lightness_weight": 1.5, "accent_protect": True, "accent_cover": 0.34, "protect_share": 0.02,
-                "outline_lightness": 0.36,
-                "merge_threshold": 0.0, "despeckle": False, "accent_radius": 8.0},
+    "mapping": {
+        "lightness_weight": 1.5, "accent_protect": True, "accent_cover": 0.34, "protect_share": 0.02,
+        "outline_lightness": 0.36, "merge_threshold": 0.0, "despeckle": False, "accent_radius": 8.0,
+        "sample_mode": "sprite", "edge_snap_warp": True, "despill": "off", "despill_max_px": 12,
+        "temporal_lock": False, "temporal_motion_max": 3.5, "temporal_tv_max": 0.60, "temporal_hysteresis": True,
+    },
+}
+
+BUILTIN_IDS = ("auto", "crisp-pixel", "edge-pixel", "clean-key")
+
+_BUILTIN_OVERRIDES = {
+    "auto": {},
+    "crisp-pixel": {
+        "name": "crisp-pixel",
+        "mapping": {
+            "sample_mode": "mode_vote", "accent_cover": 0.30, "despeckle": True,
+            "temporal_lock": True, "temporal_motion_max": 3.5, "temporal_tv_max": 0.60, "temporal_hysteresis": True,
+        },
+    },
+    "edge-pixel": {
+        "name": "edge-pixel",
+        "mapping": {
+            "sample_mode": "edge_snapped", "edge_snap_warp": True, "lightness_weight": 1.6, "despeckle": False,
+            "temporal_lock": True, "temporal_motion_max": 3.5, "temporal_tv_max": 0.60, "temporal_hysteresis": True,
+        },
+    },
+    "clean-key": {
+        "name": "clean-key",
+        "mapping": {
+            "sample_mode": "mode_vote", "despill": "auto", "despill_max_px": 12, "despeckle": True,
+            "temporal_lock": True, "temporal_motion_max": 4.0, "temporal_tv_max": 0.65, "temporal_hysteresis": True,
+        },
+    },
 }
 
 
@@ -188,10 +225,15 @@ def normalize(profile):
         raise ValueError("Invalid mapping settings")
     for key, limits in MAPPING_LIMITS.items():
         if key in mapping:
-            out["mapping"][key] = _number(mapping[key], limits, key)
-    for key in ("accent_protect", "despeckle"):
+            out["mapping"][key] = _number(mapping[key], limits, key, integer=key in MAPPING_INT)
+    for key in MAPPING_BOOL:
         if key in mapping:
             if type(mapping[key]) is not bool:
+                raise ValueError(f"Invalid post-processing value: {key}")
+            out["mapping"][key] = mapping[key]
+    for key, choices in MAPPING_ENUMS.items():
+        if key in mapping:
+            if mapping[key] not in choices:
                 raise ValueError(f"Invalid post-processing value: {key}")
             out["mapping"][key] = mapping[key]
     return out
@@ -199,6 +241,16 @@ def normalize(profile):
 
 def auto_profile():
     return copy.deepcopy(AUTO)
+
+
+def builtin_profile(preset_id):
+    if preset_id not in _BUILTIN_OVERRIDES:
+        raise ValueError(f"Unknown built-in post-processing profile: {preset_id}")
+    return normalize(_BUILTIN_OVERRIDES[preset_id])
+
+
+def builtin_profiles():
+    return {pid: builtin_profile(pid) for pid in BUILTIN_IDS}
 
 
 PROFILE_BYTES = 256 * 1024
@@ -325,6 +377,16 @@ def area_resize(mask, size):
     return (grid[1:, 1:] - grid[:-1, 1:] - grid[1:, :-1] + grid[:-1, :-1]) / ((hc / h) * (wc / w))
 
 
+def _spans(pos, scale, n):
+    # A source pixel [p, p+1) lands on output [p*scale, (p+1)*scale): at most two cells when downscaling.
+    a, b = pos * scale, (pos + 1) * scale
+    first = np.minimum(np.floor(a).astype(np.int64), n - 1)
+    second = np.minimum(first + 1, n - 1)
+    w1 = np.minimum(b, first + 1) - a
+    w2 = np.where(b > first + 1, b - (first + 1), 0.0)
+    return first, second, w1, w2
+
+
 def cell_cover(labels, wanted, size):
     """Per sprite cell, the area share each wanted label covers in `labels` (an original-resolution index map that
     is downscaled to `size`), like an area resize of every label mask but touching only the wanted pixels.
@@ -341,18 +403,8 @@ def cell_cover(labels, wanted, size):
     if hc < h or wc < w:  # never for sprites (crops are at least 256 px); keep the general path exact
         return np.stack([area_resize(labels == v, size) for v in wanted])
     k = k[ys, xs]
-
-    def spans(pos, scale, n):
-        # A source pixel [p, p+1) lands on output [p*scale, (p+1)*scale): at most two cells when downscaling.
-        a, b = pos * scale, (pos + 1) * scale
-        first = np.minimum(np.floor(a).astype(np.int64), n - 1)
-        second = np.minimum(first + 1, n - 1)
-        w1 = np.minimum(b, first + 1) - a
-        w2 = np.where(b > first + 1, b - (first + 1), 0.0)
-        return first, second, w1, w2
-
-    fy, sy, wy1, wy2 = spans(ys, h / hc, h)
-    fx, sx, wx1, wx2 = spans(xs, w / wc, w)
+    fy, sy, wy1, wy2 = _spans(ys, h / hc, h)
+    fx, sx, wx1, wx2 = _spans(xs, w / wc, w)
     base = k * h * w
     for cy, wy in ((fy, wy1), (sy, wy2)):
         for cx, wx in ((fx, wx1), (sx, wx2)):
@@ -360,6 +412,456 @@ def cell_cover(labels, wanted, size):
             keep = weight > 0
             out += np.bincount((base + cy * w + cx)[keep], weights=weight[keep], minlength=out.size)
     return out.reshape(len(wanted), h, w)
+
+
+def cell_votes(labels, n_classes, size):
+    """Per sprite cell, the exact fractional-area coverage of every class `0..n_classes-1` in `labels`."""
+    hc, wc = labels.shape
+    h, w = size
+    if n_classes <= 0:
+        return np.zeros((0, h, w), np.float32)
+    ys, xs = np.nonzero((labels >= 0) & (labels < n_classes))
+    if not len(ys):
+        return np.zeros((n_classes, h, w), np.float32)
+    if hc < h or wc < w:
+        return np.stack([area_resize(labels == c, size) for c in range(n_classes)]).astype(np.float32)
+    out = np.zeros(n_classes * h * w, np.float64)
+    k = labels[ys, xs].astype(np.int64)
+    fy, sy, wy1, wy2 = _spans(ys, h / hc, h)
+    fx, sx, wx1, wx2 = _spans(xs, w / wc, w)
+    base = k * (h * w)
+    for cy, wy in ((fy, wy1), (sy, wy2)):
+        for cx, wx in ((fx, wx1), (sx, wx2)):
+            weight = wy * wx
+            keep = weight > 0
+            out += np.bincount((base + cy * w + cx)[keep], weights=weight[keep], minlength=out.size)
+    return out.astype(np.float32).reshape(n_classes, h, w)
+
+
+# ---------------------------------------------------------------- pre-palette chroma despill
+
+def _label8(mask):
+    """Pure-NumPy 8-connected component labeling via horizontal run union-find. Returns (labels, count)."""
+    mask = np.asarray(mask, dtype=bool)
+    h, w = mask.shape
+    labels = np.zeros((h, w), np.int32)
+    if not mask.any():
+        return labels, 0
+    padded = np.pad(mask, ((0, 0), (1, 1)), constant_values=False)
+    diff = padded[:, 1:].astype(np.int8) - padded[:, :-1].astype(np.int8)
+    ry, rx0 = np.nonzero(diff == 1)
+    _, rx1 = np.nonzero(diff == -1)
+    n_runs = len(ry)
+    parent = list(range(n_runs))
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    # Group runs by row using searchsorted boundaries.
+    row_breaks = np.flatnonzero(np.diff(ry)) + 1
+    starts = np.concatenate(([0], row_breaks))
+    ends = np.concatenate((row_breaks, [n_runs]))
+    row_slices = {int(ry[s]): (int(s), int(e)) for s, e in zip(starts, ends)}
+    ry_l, rx0_l, rx1_l = ry.tolist(), rx0.tolist(), rx1.tolist()
+
+    for r, (s0, e0) in row_slices.items():
+        nxt = row_slices.get(r + 1)
+        if nxt is None:
+            continue
+        s1, e1 = nxt
+        i, j = s0, s1
+        while i < e0 and j < e1:
+            a0, a1 = rx0_l[i], rx1_l[i]
+            b0, b1 = rx0_l[j], rx1_l[j]
+            if a0 <= b1 and b0 <= a1:
+                union(i, j)
+            if a1 < b1:
+                i += 1
+            elif b1 < a1:
+                j += 1
+            else:
+                i += 1
+                j += 1
+
+    remap = {}
+    next_id = 0
+    for i in range(n_runs):
+        root = find(i)
+        cid = remap.get(root)
+        if cid is None:
+            next_id += 1
+            cid = remap[root] = next_id
+        labels[ry_l[i], rx0_l[i]:rx1_l[i]] = cid
+    return labels, next_id
+
+
+def _silhouette_boundary4(solid):
+    pad = np.pad(solid, 1, constant_values=False)
+    return solid & ~(pad[:-2, 1:-1] & pad[2:, 1:-1] & pad[1:-1, :-2] & pad[1:-1, 2:])
+
+
+def _chroma_mask(rgb, solid, family):
+    r = rgb[..., 0].astype(np.int32)
+    g = rgb[..., 1].astype(np.int32)
+    b = rgb[..., 2].astype(np.int32)
+    if family == "green":
+        max_rb = np.maximum(r, b)
+        cyan = (b > r + 20) & (b >= 0.72 * g)
+        dom = np.minimum(0.14 * np.maximum(g, 1), 22.0)
+        return solid & (g >= 70) & ((g - max_rb) >= 18) & ((g - max_rb) >= dom) & ~cyan
+    if family == "magenta":
+        min_rb = np.minimum(r, b)
+        max_rb = np.maximum(r, b)
+        dom = np.minimum(0.14 * np.maximum(max_rb, 1), 22.0)
+        return (
+            solid
+            & (min_rb >= 70)
+            & (min_rb >= 0.60 * max_rb)
+            & ((min_rb - g) >= 18)
+            & ((min_rb - g) >= dom)
+        )
+    raise ValueError(f"Unknown despill family: {family}")
+
+
+def _small_boundary_artifact(rgb, solid, boundary, family, max_px):
+    mask = _chroma_mask(rgb, solid, family)
+    if not mask.any():
+        return np.zeros(solid.shape, bool), mask
+    labels, count = _label8(mask)
+    if not count:
+        return np.zeros(solid.shape, bool), mask
+    sizes = np.bincount(labels.ravel(), minlength=count + 1)
+    touches = np.zeros(count + 1, bool)
+    touches[labels[boundary]] = True
+    touches[0] = False
+    kill = touches & (sizes > 0) & (sizes < max_px)
+    return kill[labels], mask
+
+
+def _nearest_donor(artifact, donors):
+    """For every True pixel in `artifact`, return (donor_y, donor_x) of the nearest True pixel in `donors`."""
+    h, w = artifact.shape
+    dy = np.full((h, w), -1, np.int32)
+    dx = np.full((h, w), -1, np.int32)
+    ay_all, ax_all = np.nonzero(artifact)
+    if not len(ay_all) or not donors.any():
+        return dy, dx
+    # Slice to the tight bounding box of `artifact | seeds` (artifact bbox padded by 1px) for fast BFS.
+    y0 = max(0, int(ay_all.min()) - 1)
+    y1 = min(h, int(ay_all.max()) + 2)
+    x0 = max(0, int(ax_all.min()) - 1)
+    x1 = min(w, int(ax_all.max()) + 2)
+    bh, bw = y1 - y0, x1 - x0
+    art_sub = artifact[y0:y1, x0:x1]
+    don_sub = donors[y0:y1, x0:x1]
+    pad_art = np.pad(art_sub, 1, constant_values=False)
+    adj_art = np.logical_or.reduce([pad_art[y:y + bh, x:x + bw] for y in range(3) for x in range(3)])
+    seeds_sub = don_sub & adj_art
+    sy, sx = np.nonzero(seeds_sub)
+    if len(sy):
+        # Multi-source BFS over plain Python lists on the tight bounding box.
+        art_l = art_sub.tolist()
+        dy_l = [[-1] * bw for _ in range(bh)]
+        dx_l = [[-1] * bw for _ in range(bh)]
+        q = deque()
+        for y, x in zip(sy.tolist(), sx.tolist()):
+            dy_l[y][x] = y + y0
+            dx_l[y][x] = x + x0
+            q.append((y, x))
+        nbrs = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1))
+        while q:
+            cy, cx = q.popleft()
+            oy, ox = dy_l[cy][cx], dx_l[cy][cx]
+            for ny_d, nx_d in nbrs:
+                ny, nx = cy + ny_d, cx + nx_d
+                if 0 <= ny < bh and 0 <= nx < bw and art_l[ny][nx] and dy_l[ny][nx] < 0:
+                    dy_l[ny][nx] = oy
+                    dx_l[ny][nx] = ox
+                    q.append((ny, nx))
+        dy[y0:y1, x0:x1] = np.asarray(dy_l, np.int32)
+        dx[y0:y1, x0:x1] = np.asarray(dx_l, np.int32)
+    # Detached floating artifact islands not touching any donor: exact nearest donor on the donor boundary.
+    unreached = artifact & (dy < 0)
+    if unreached.any():
+        donor_edge = _silhouette_boundary4(donors)
+        ey, ex = np.nonzero(donor_edge)
+        uy, ux = np.nonzero(unreached)
+        ey_i = ey.astype(np.int64)
+        ex_i = ex.astype(np.int64)
+        for s in range(0, len(uy), 256):
+            cy = uy[s:s + 256].astype(np.int64)[:, None]
+            cx = ux[s:s + 256].astype(np.int64)[:, None]
+            d2 = (cy - ey_i[None]) ** 2 + (cx - ex_i[None]) ** 2
+            best = np.argmin(d2, axis=1)
+            dy[uy[s:s + 256], ux[s:s + 256]] = ey[best]
+            dx[uy[s:s + 256], ux[s:s + 256]] = ex[best]
+    return dy, dx
+
+
+def detect_despill_family(frames, max_px=12):
+    """Choose a sequence-consistent chroma family ('green', 'magenta', or 'off') from small boundary spill."""
+    g_total, m_total = 0, 0
+    for frame in frames:
+        a = np.asarray(frame)
+        solid = a[..., 3] > 0
+        if not solid.any():
+            continue
+        boundary = _silhouette_boundary4(solid)
+        g_art, _ = _small_boundary_artifact(a[..., :3], solid, boundary, "green", max_px)
+        m_art, _ = _small_boundary_artifact(a[..., :3], solid, boundary, "magenta", max_px)
+        g_total += int(g_art.sum())
+        m_total += int(m_art.sum())
+    if g_total > m_total and g_total > 0:
+        return "green"
+    if m_total > 0:
+        return "magenta"
+    return "off"
+
+
+def despill_rgba(rgba, family="auto", max_px=12):
+    """Recolour small 8-connected boundary chroma-key spill components from the nearest non-spill opaque pixel.
+    Interior components and large boundary props (>= `max_px`) are untouched; alpha is never modified."""
+    a = np.asarray(rgba)
+    if family == "off":
+        return a.copy()
+    if family not in ("auto", "green", "magenta"):
+        raise ValueError(f"Invalid despill mode: {family}")
+    solid = a[..., 3] > 0
+    if not solid.any():
+        return a.copy()
+    boundary = _silhouette_boundary4(solid)
+    if family == "auto":
+        g_art, g_mask = _small_boundary_artifact(a[..., :3], solid, boundary, "green", max_px)
+        m_art, m_mask = _small_boundary_artifact(a[..., :3], solid, boundary, "magenta", max_px)
+        g_n, m_n = int(g_art.sum()), int(m_art.sum())
+        if g_n > m_n and g_n > 0:
+            artifact, mask = g_art, g_mask
+        elif m_n > 0:
+            artifact, mask = m_art, m_mask
+        else:
+            return a.copy()
+    else:
+        artifact, mask = _small_boundary_artifact(a[..., :3], solid, boundary, family, max_px)
+    if not artifact.any():
+        return a.copy()
+    donors = solid & ~mask
+    if not donors.any():
+        donors = solid & ~artifact
+    if not donors.any():
+        return a.copy()
+    dy, dx = _nearest_donor(artifact, donors)
+    out = a.copy()
+    ay, ax = np.nonzero(artifact)
+    valid = dy[ay, ax] >= 0
+    if valid.any():
+        ay, ax = ay[valid], ax[valid]
+        out[ay, ax, :3] = a[dy[ay, ax], dx[ay, ax], :3]
+    return out
+
+
+# ---------------------------------------------------------------- edge-snapped cut fitting & robust sampling
+
+def _fit_axis_cuts(profile, length, target_n, allow_warp=True):
+    """1D DP cut fitting along one axis of `length` into `target_n` cells, returning (cuts, support)."""
+    if target_n <= 0:
+        raise ValueError("Target grid size must be positive")
+    if length <= target_n:
+        cuts = np.round(np.linspace(0, length, target_n + 1)).astype(np.int64)
+        return cuts, 0.0
+    step = length / float(target_n)
+    interior = profile[1:length]
+    scale_ref = float(np.percentile(interior, 95)) if len(interior) else 0.0
+    if scale_ref <= 1e-8:
+        cuts = np.round(np.linspace(0, length, target_n + 1)).astype(np.int64)
+        return cuts, 0.0
+    edge_norm = np.clip(profile / scale_ref, 0.0, 2.5)
+
+    if not allow_warp:
+        base = np.linspace(0.0, float(length), target_n + 1)
+        half = max(1, int(round(step * 0.5)))
+        best_cuts, best_score = None, -1.0
+        for shift in np.linspace(-half, half, 2 * half + 1):
+            c = np.round(base + shift).astype(np.int64)
+            c[0], c[-1] = 0, length
+            c = np.clip(c, 0, length)
+            if np.any(np.diff(c) <= 0):
+                continue
+            score = float(edge_norm[c[1:-1]].mean())
+            if score > best_score:
+                best_score, best_cuts = score, c
+        if best_cuts is None:
+            best_cuts = np.round(base).astype(np.int64)
+            best_score = float(edge_norm[best_cuts[1:-1]].mean())
+        return best_cuts, best_score
+
+    win = max(1, int(round(min(step * 0.7, max(2.0, length * 0.025)))))
+    d_min = max(1, int(np.floor(step * 0.55)))
+    d_max = max(d_min + 1, int(np.ceil(step * 1.45)))
+    alpha_step = 0.6
+    alpha_drift = 0.08
+
+    cands = [np.array([0], np.int64)]
+    dps = [np.array([0.0], np.float64)]
+    ptrs = [np.zeros(1, np.int64)]
+    for i in range(1, target_n):
+        ideal = i * step
+        lo = max(i, int(np.floor(ideal)) - win)
+        hi = min(length - (target_n - i), int(np.ceil(ideal)) + win)
+        if lo > hi:
+            lo = hi = max(i, min(length - (target_n - i), int(round(ideal))))
+        cur = np.arange(lo, hi + 1, dtype=np.int64)
+        prev = cands[-1]
+        d = cur[:, None] - prev[None, :]
+        valid = (d >= d_min) & (d <= d_max)
+        # Guarantee at least one valid transition from `prev` (step >= 1) only for stranded rows.
+        stranded = ~valid.any(axis=1)
+        if stranded.any():
+            valid |= stranded[:, None] & (d >= 1)
+        trans = np.where(valid, dps[-1][None, :] - alpha_step * ((d - step) / step) ** 2, -1e12)
+        best_p = np.argmax(trans, axis=1)
+        score = trans[np.arange(len(cur)), best_p] + edge_norm[cur] - alpha_drift * ((cur - ideal) / step) ** 2
+        cands.append(cur)
+        dps.append(score)
+        ptrs.append(best_p)
+
+    prev = cands[-1]
+    d_last = length - prev
+    valid_last = (d_last >= d_min) & (d_last <= d_max)
+    if not valid_last.any():
+        valid_last = d_last >= 1
+    final_scores = np.where(valid_last, dps[-1] - alpha_step * ((d_last - step) / step) ** 2, -1e12)
+    idx = int(np.argmax(final_scores))
+    cuts = np.empty(target_n + 1, np.int64)
+    cuts[target_n] = length
+    for i in range(target_n - 1, -1, -1):
+        cuts[i] = cands[i][idx]
+        idx = int(ptrs[i][idx])
+    support = float(edge_norm[cuts[1:-1]].mean()) if target_n > 1 else 0.0
+    return cuts, support
+
+
+def _fit_edge_cuts_with_score(rgba, target_w, target_h, allow_warp=True):
+    a = np.asarray(rgba)
+    h, w = a.shape[:2]
+    alpha = a[..., 3].astype(np.float32) / 255.0
+    premul = np.empty((h, w, 4), np.float32)
+    premul[..., :3] = (a[..., :3].astype(np.float32) / 255.0) * alpha[..., None]
+    premul[..., 3] = alpha
+    gx = np.zeros(w + 1, np.float64)
+    if w > 1:
+        gx[1:w] = np.abs(premul[:, 1:, :] - premul[:, :-1, :]).sum(axis=-1).mean(axis=0)
+    gy = np.zeros(h + 1, np.float64)
+    if h > 1:
+        gy[1:h] = np.abs(premul[1:, :, :] - premul[:-1, :, :]).sum(axis=-1).mean(axis=1)
+    x_lines, sx = _fit_axis_cuts(gx, w, target_w, allow_warp=allow_warp)
+    y_lines, sy = _fit_axis_cuts(gy, h, target_h, allow_warp=allow_warp)
+    return x_lines, y_lines, 0.5 * (sx + sy)
+
+
+def fit_edge_cuts(rgba, target_w, target_h, allow_warp=True):
+    """Fit edge-snapped pixel grid cuts `(x_lines, y_lines)` onto premultiplied RGBA gradient profiles."""
+    x_lines, y_lines, _ = _fit_edge_cuts_with_score(rgba, target_w, target_h, allow_warp=allow_warp)
+    return x_lines, y_lines
+
+
+def compute_shared_cuts(sources, crop, size, allow_warp=True):
+    """Fit ONE shared `(x_lines, y_lines)` grid across up to 6 evenly-spaced sources (highest edge-fit support)."""
+    h, w = (size, size) if isinstance(size, int) else size
+    valid = [s for s in sources if s is not None]
+    if not valid:
+        return None
+    if len(valid) <= 6:
+        chosen = valid
+    else:
+        idxs = np.linspace(0, len(valid) - 1, 6).round().astype(int)
+        chosen = [valid[i] for i in dict.fromkeys(idxs.tolist())]
+    best_cuts, best_score = None, -1.0
+    for src in chosen:
+        a = np.asarray(src)
+        if crop is not None:
+            x0, y0, x1, y1 = crop
+            a = a[y0:y1, x0:x1]
+        hard = a.copy()
+        hard[..., 3] = np.where(a[..., 3] >= 128, 255, 0)
+        x_lines, y_lines, score = _fit_edge_cuts_with_score(hard, w, h, allow_warp=allow_warp)
+        if best_cuts is None or score > best_score:
+            best_cuts, best_score = (x_lines, y_lines), score
+    return best_cuts
+
+
+def sample_robust_cells(rgba, x_lines, y_lines):
+    """Center-priority robust cell recovery on `(x_lines, y_lines)`:
+    3x3 coherence check around cell center (if >=3 opaque neighbors match within 0.10 RGB, keep exact center),
+    else 5x5 median of opaque samples."""
+    a = np.asarray(rgba)
+    H, W = a.shape[:2]
+    h, w = len(y_lines) - 1, len(x_lines) - 1
+    cy = np.clip(((np.asarray(y_lines[:-1], np.int64) + np.asarray(y_lines[1:], np.int64)) // 2), 0, H - 1)
+    cx = np.clip(((np.asarray(x_lines[:-1], np.int64) + np.asarray(x_lines[1:], np.int64)) // 2), 0, W - 1)
+    rgb_f = a[..., :3].astype(np.float32) / 255.0
+    opaque = a[..., 3] >= 128
+
+    gy = cy[:, None]
+    gx = cx[None, :]
+    center_rgb = rgb_f[gy, gx]
+    center_op = opaque[gy, gx]
+    matches = np.zeros((h, w), np.int32)
+    for dy_o in (-1, 0, 1):
+        ny = gy + dy_o
+        vy = (ny >= 0) & (ny < H)
+        ny_c = np.clip(ny, 0, H - 1)
+        for dx_o in (-1, 0, 1):
+            if dy_o == 0 and dx_o == 0:
+                continue
+            nx = gx + dx_o
+            valid = vy & (nx >= 0) & (nx < W)
+            nx_c = np.clip(nx, 0, W - 1)
+            dist = np.sqrt(((rgb_f[ny_c, nx_c] - center_rgb) ** 2).sum(axis=-1))
+            matches += (valid & opaque[ny_c, nx_c] & (dist <= 0.10)).astype(np.int32)
+
+    coherent = center_op & (matches >= 3)
+    out = np.zeros((h, w, 4), np.uint8)
+    out[coherent, :3] = a[cy[:, None], cx[None, :], :3][coherent]
+    out[coherent, 3] = 255
+
+    fy, fx = np.nonzero(~coherent)
+    if len(fy):
+        py = cy[fy][:, None]
+        px = cx[fx][:, None]
+        offs = [(dy_o, dx_o) for dy_o in range(-2, 3) for dx_o in range(-2, 3)]
+        oy = np.array([o[0] for o in offs], np.int64)[None, :]
+        ox = np.array([o[1] for o in offs], np.int64)[None, :]
+        ny = py + oy
+        nx = px + ox
+        valid = (ny >= 0) & (ny < H) & (nx >= 0) & (nx < W)
+        ny_c = np.clip(ny, 0, H - 1)
+        nx_c = np.clip(nx, 0, W - 1)
+        op5 = valid & opaque[ny_c, nx_c]
+        cnt = op5.sum(axis=1)
+        has = cnt > 0
+        if has.any():
+            vals = a[ny_c[has], nx_c[has], :3].astype(np.int16)
+            vals[~op5[has]] = 256
+            vals.sort(axis=1)
+            c_has = cnt[has]
+            rows = np.arange(len(c_has))
+            lo = (c_has - 1) // 2
+            hi = c_has // 2
+            med = ((vals[rows, lo] + vals[rows, hi] + 1) // 2).astype(np.uint8)
+            out[fy[has], fx[has], :3] = med
+            out[fy[has], fx[has], 3] = 255
+    return out
 
 
 def _hue(lab):
@@ -478,10 +980,15 @@ def _build(samples, count, locked, accents, outline):
 
 def assign(lab, plab, accent, weight, radius):
     """Nearest palette entry (lightness weighted), but an accent entry only takes colours within `radius` ΔE of
-    it: a small red accent must not pull a grey-brown nose, while the nose's own colour keeps its pixels."""
+    it (or up to max(radius, 22) ΔE for vivid same-hue shades): a small red accent must not pull a grey-brown nose,
+    while darker shades of a vivid multi-shade accent stay with their accent instead of falling back to brown/grey."""
     idx = nearest(lab, plab, weight)
     if accent.any() and not accent.all():
-        far = accent[idx] & (delta(lab, plab[idx]) > radius)
+        dist = delta(lab, plab[idx])
+        dh = np.abs((_hue(lab) - _hue(plab[idx]) + 180.0) % 360.0 - 180.0)
+        same_vivid = (_chroma(lab) >= 0.08) & (_chroma(plab[idx]) >= 0.08) & (dh <= 25.0)
+        reach = np.where(same_vivid, max(float(radius), 22.0), float(radius))
+        far = accent[idx] & (dist > reach)
         if far.any():
             base = np.flatnonzero(~accent)
             idx[far] = base[nearest(lab[far], plab[base], weight)]
@@ -662,31 +1169,91 @@ class Mapper:
             out[solid] = self.index(unkey(uniq))[inv]
         return out
 
-    def source_index(self, source, crop):
-        """Palette index map of the cropped original frame (alpha hardened), reusable for every sprite size."""
+    def _prepare_source(self, source, crop, sprite_size=None, despill_family=None):
         x0, y0, x1, y1 = crop
         region = np.asarray(source)[y0:y1, x0:x1]
         hard = region.copy()
         hard[..., 3] = np.where(region[..., 3] >= 128, 255, 0)
+        family = self.mapping["despill"] if despill_family is None else despill_family
+        if family != "off":
+            if isinstance(sprite_size, tuple):
+                sh, sw = max(1, int(sprite_size[0])), max(1, int(sprite_size[1]))
+            elif sprite_size:
+                sh = sw = max(1, int(sprite_size))
+            else:
+                sh = sw = 128
+            area_ratio = ((x1 - x0) * (y1 - y0)) / max(1, sw * sh)
+            max_px = max(1, int(round(self.mapping["despill_max_px"] * area_ratio)))
+            hard = despill_rgba(hard, family=family, max_px=max_px)
+        return hard
+
+    def source_index(self, source, crop, *, sprite_size=None, despill_family=None):
+        """Palette index map of the cropped original frame (alpha hardened), reusable for every sprite size."""
+        hard = self._prepare_source(source, crop, sprite_size=sprite_size, despill_family=despill_family)
         return self.frame_index(hard).astype(np.int16)
 
     def protects(self):
         return bool(self.mapping["accent_protect"] and len(self.small_idx))
 
-    def apply(self, frame, source=None, crop=None, sidx=None):
-        """Recolour one sprite frame. `source` is the original-resolution frame the sprite was sampled from and
-        `crop` its square crop box (or `sidx`, their `source_index`); small accent colours are then restored where
-        they cover a cell."""
+    def _apply_one(self, frame, source=None, crop=None, sidx=None, cuts=None, despill_family=None,
+                   apply_despeckle=True, want_raw=False):
         a = np.asarray(frame).copy()
-        idx = self.frame_index(a)
-        solid = idx >= 0
+        h, w = a.shape[:2]
+        solid = a[..., 3] > 0
+        mode = self.mapping["sample_mode"]
+        family = self.mapping["despill"] if despill_family is None else despill_family
+        hard = None
+        if source is not None and crop is not None:
+            need_hard = mode == "edge_snapped" or want_raw or (sidx is None and (mode == "mode_vote" or self.protects()))
+            if need_hard:
+                hard = self._prepare_source(source, crop, sprite_size=(h, w), despill_family=family)
+                if sidx is None and (mode == "mode_vote" or self.protects()):
+                    sidx = self.frame_index(hard).astype(np.int16)
+        votes = cell_votes(sidx, len(self.output), (h, w)) if (sidx is not None and mode == "mode_vote") else None
+
+        src_sprite = None
+        if mode == "mode_vote" and votes is not None:
+            vsum = votes.sum(0)
+            idx = np.full((h, w), -1, np.int64)
+            has_vote = solid & (vsum > 0)
+            idx[has_vote] = np.argmax(votes, axis=0)[has_vote]
+            miss = solid & ~has_vote
+            if miss.any():
+                src_sprite = despill_rgba(a, family=family, max_px=self.mapping["despill_max_px"]) if family != "off" else a
+                idx[miss] = self.frame_index(src_sprite)[miss]
+        elif mode == "edge_snapped" and hard is not None:
+            x_lines, y_lines = fit_edge_cuts(hard, w, h, allow_warp=self.mapping["edge_snap_warp"]) if cuts is None else cuts
+            sampled = sample_robust_cells(hard, x_lines, y_lines)
+            s_cell_idx = self.frame_index(sampled)
+            idx = np.full((h, w), -1, np.int64)
+            has_cell = solid & (s_cell_idx >= 0)
+            idx[has_cell] = s_cell_idx[has_cell]
+            miss = solid & ~has_cell
+            if miss.any():
+                src_sprite = despill_rgba(a, family=family, max_px=self.mapping["despill_max_px"]) if family != "off" else a
+                idx[miss] = self.frame_index(src_sprite)[miss]
+        else:
+            src_sprite = despill_rgba(a, family=family, max_px=self.mapping["despill_max_px"]) if family != "off" else a
+            idx = self.frame_index(src_sprite)
+
+        raw_cell = None
+        if want_raw:
+            if hard is not None:
+                op = (hard[..., 3] >= 128).astype(np.float64)
+                cov = area_resize(op, (h, w))
+                denom = np.maximum(cov, 1e-6)
+                raw_cell = np.zeros((h, w, 3), np.float32)
+                for c in range(3):
+                    raw_cell[..., c] = np.where(cov > 1e-6, area_resize(hard[..., c].astype(np.float64) * op, (h, w)) / denom, 0.0)
+            else:
+                if src_sprite is None:
+                    src_sprite = despill_rgba(a, family=family, max_px=self.mapping["despill_max_px"]) if family != "off" else a
+                raw_cell = src_sprite[..., :3].astype(np.float32)
+
         a[solid, :3] = self.rgb[idx[solid]]
         changed = np.zeros(idx.shape, bool)
-        if sidx is None and source is not None and crop is not None and self.protects():
-            sidx = self.source_index(source, crop)
         if sidx is not None and self.protects():
-            h, w = idx.shape
-            cover = cell_cover(sidx, self.small_idx, (h, w))
+            cover = votes[self.small_idx] if votes is not None else cell_cover(sidx, self.small_idx, (h, w))
             pick = np.argmax(cover, 0)
             strength = np.take_along_axis(cover, pick[None], 0)[0]
             best = self.small_idx[pick]
@@ -695,9 +1262,219 @@ class Mapper:
             changed = solid & (strength >= self.mapping["accent_cover"]) & ~base_dark & (best != idx)
             a[changed, :3] = self.rgb[best[changed]]
             idx[changed] = best[changed]
-        if self.mapping["despeckle"]:
+        if apply_despeckle and self.mapping["despeckle"]:
             a, idx = self._despeckle(a, idx)
+        return a, idx, changed, votes, raw_cell
+
+    def apply(self, frame, source=None, crop=None, sidx=None, cuts=None):
+        """Recolour one sprite frame. `source` is the original-resolution frame the sprite was sampled from and
+        `crop` its square crop box (or `sidx`, their `source_index`); small accent colours are then restored where
+        they cover a cell."""
+        a, _, changed, _, _ = self._apply_one(frame, source=source, crop=crop, sidx=sidx, cuts=cuts)
         return a, changed
+
+    def apply_sequence(self, frames, sources=None, crop=None, sidxs=None):
+        """Post-process a sequence of sprite frames with shared edge-snapped cuts, consistent auto-despill, and
+        optional raw-gated temporal color lock + hysteresis. Returns (mapped_frames, changed_masks)."""
+        n = len(frames)
+        if not n:
+            return [], []
+        src_list = list(sources) if sources is not None else [None] * n
+        sidx_list = list(sidxs) if sidxs is not None else [None] * n
+        shapes = [np.asarray(f).shape[:2] for f in frames]
+        uniform_shape = len(set(shapes)) == 1
+        h0, w0 = shapes[0]
+
+        family = self.mapping["despill"]
+        if family == "auto":
+            valid_src = [s for s in src_list if s is not None]
+            if valid_src and crop is not None:
+                idxs = np.linspace(0, len(valid_src) - 1, min(6, len(valid_src))).round().astype(int)
+                x0, y0, x1, y1 = crop
+                area_ratio = ((x1 - x0) * (y1 - y0)) / max(1, w0 * h0)
+                scaled_px = max(1, int(round(self.mapping["despill_max_px"] * area_ratio)))
+                sample_hard = []
+                for i in dict.fromkeys(idxs.tolist()):
+                    reg = np.asarray(valid_src[i])[y0:y1, x0:x1].copy()
+                    reg[..., 3] = np.where(reg[..., 3] >= 128, 255, 0)
+                    sample_hard.append(reg)
+                family = detect_despill_family(sample_hard, max_px=scaled_px)
+            else:
+                idxs = np.linspace(0, n - 1, min(6, n)).round().astype(int)
+                family = detect_despill_family([frames[i] for i in dict.fromkeys(idxs.tolist())],
+                                               max_px=self.mapping["despill_max_px"])
+
+        cuts = None
+        if self.mapping["sample_mode"] == "edge_snapped" and crop is not None and uniform_shape and any(s is not None for s in src_list):
+            if family != "off":
+                valid_src = [s for s in src_list if s is not None]
+                idxs = np.linspace(0, len(valid_src) - 1, min(6, len(valid_src))).round().astype(int)
+                prep = [self._prepare_source(valid_src[i], crop, sprite_size=(h0, w0), despill_family=family)
+                        for i in dict.fromkeys(idxs.tolist())]
+                cuts = compute_shared_cuts(prep, None, (h0, w0), allow_warp=self.mapping["edge_snap_warp"])
+            else:
+                cuts = compute_shared_cuts(src_list, crop, (h0, w0), allow_warp=self.mapping["edge_snap_warp"])
+
+        run_temporal = bool(self.mapping["temporal_lock"] and n >= 2 and uniform_shape)
+        mapped, idxs_out, masks, votes_list = [], [], [], []
+        raw_rgb = np.empty((n, h0, w0, 3), np.float32) if run_temporal else None
+        for t, (frame, source, sidx) in enumerate(zip(frames, src_list, sidx_list)):
+            a, idx, changed, votes, raw_cell = self._apply_one(
+                frame, source=source, crop=crop, sidx=sidx, cuts=cuts, despill_family=family,
+                apply_despeckle=not run_temporal, want_raw=run_temporal,
+            )
+            mapped.append(a)
+            idxs_out.append(idx)
+            masks.append(changed)
+            if run_temporal:
+                votes_list.append(votes)
+                raw_rgb[t] = raw_cell
+
+        if run_temporal:
+            self._apply_temporal_lock(mapped, idxs_out, masks, votes_list, raw_rgb)
+            if self.mapping["despeckle"]:
+                for t in range(n):
+                    mapped[t], idxs_out[t] = self._despeckle(mapped[t], idxs_out[t])
+        return mapped, masks
+
+    def _apply_temporal_lock(self, mapped, idxs_list, masks, votes_list, raw_rgb):
+        """Raw-gated temporal color lock on low-motion hold runs plus optional 1-frame flicker hysteresis."""
+        n = len(mapped)
+        h, w = idxs_list[0].shape
+        k_out = len(self.output)
+        idxs = np.stack(idxs_list, axis=0)  # (n, h, w)
+        solid = idxs >= 0
+        is_dark = self.dark
+        is_small = np.zeros(k_out, bool)
+        if self.protects():
+            is_small[self.small_idx] = True
+
+        def _norm_votes(v):
+            vsum = v.sum(axis=0)
+            return np.where(vsum[None] > 1e-9, v / np.maximum(vsum[None], np.float32(1e-9)), np.float32(0.0)).astype(
+                np.float32, copy=False
+            )
+
+        drgb = np.empty((n - 1, h, w), np.float32)
+        tv = np.zeros((n - 1, h, w), np.float32)
+        raw_energy = np.full(n - 1, 255.0, np.float32)
+        prev_prob = _norm_votes(votes_list[0]) if votes_list[0] is not None else None
+        for t in range(1, n):
+            drgb[t - 1] = np.mean(np.abs(raw_rgb[t] - raw_rgb[t - 1]), axis=-1)
+            overlap = solid[t - 1] & solid[t]
+            if overlap.any():
+                raw_energy[t - 1] = float(drgb[t - 1][overlap].mean())
+            curr_prob = _norm_votes(votes_list[t]) if votes_list[t] is not None else None
+            if prev_prob is not None and curr_prob is not None:
+                tv[t - 1] = np.float32(0.5) * np.abs(curr_prob - prev_prob).sum(axis=0)
+            prev_prob = curr_prob
+
+        motion_max = self.mapping["temporal_motion_max"]
+        tv_max = self.mapping["temporal_tv_max"]
+        drgb_thresh = max(8.0, 2.2 * motion_max)
+
+        # Detect contiguous low-motion hold runs [s..e] (inclusive, length >= 2).
+        runs = []
+        t = 0
+        while t < n - 1:
+            if raw_energy[t] <= motion_max:
+                s = t
+                while t < n - 1 and raw_energy[t] <= motion_max:
+                    t += 1
+                runs.append((s, t))
+            else:
+                t += 1
+
+        use_votes = self.mapping["sample_mode"] == "mode_vote"
+        locked = np.zeros((n, h, w), bool)
+        for s, e in runs:
+            run_idxs = idxs[s:e + 1]
+            all_solid = solid[s:e + 1].all(axis=0)
+            varies = all_solid & (run_idxs != run_idxs[0:1]).any(axis=0)
+            if not varies.any():
+                continue
+            max_drgb = drgb[s:e].max(axis=0)
+            max_tv = tv[s:e].max(axis=0)
+            lock_mask = varies & (max_drgb <= drgb_thresh) & (max_tv <= tv_max)
+            if not lock_mask.any():
+                continue
+            ys, xs = np.nonzero(lock_mask)
+            have_votes = use_votes and all(votes_list[ti] is not None for ti in range(s, e + 1))
+            if have_votes:
+                agg = np.zeros((k_out, len(ys)), np.float32)
+                for ti in range(s, e + 1):
+                    agg += votes_list[ti][:, ys, xs]
+                agg_sum = agg.sum(axis=0)
+                winners = np.argmax(agg, axis=0)
+                # Fallback for fringe cells with zero hardened source votes: mode of mapped indices.
+                no_vote = agg_sum <= 0
+                if no_vote.any():
+                    for pos in np.flatnonzero(no_vote):
+                        vals, cnts = np.unique(run_idxs[:, ys[pos], xs[pos]], return_counts=True)
+                        winners[pos] = vals[np.argmax(cnts)]
+            else:
+                winners = np.empty(len(ys), np.int64)
+                for pos in range(len(ys)):
+                    vals, cnts = np.unique(run_idxs[:, ys[pos], xs[pos]], return_counts=True)
+                    winners[pos] = vals[np.argmax(cnts)]
+            for ti in range(s, e + 1):
+                old = idxs[ti, ys, xs]
+                can = (
+                    (winners != old)
+                    & (is_dark[old] == is_dark[winners])
+                    & (~((masks[ti][ys, xs] | is_small[old]) & (~is_small[winners])))
+                )
+                if can.any():
+                    ky, kx, kw = ys[can], xs[can], winners[can]
+                    idxs[ti, ky, kx] = kw
+                    mapped[ti][ky, kx, :3] = self.rgb[kw]
+                    masks[ti][ky, kx] = is_small[kw]
+                settled = can | (winners == old)
+                if settled.any():
+                    locked[ti, ys[settled], xs[settled]] = True
+
+        if self.mapping["temporal_hysteresis"]:
+            for t in range(1, n):
+                cand = (
+                    (~locked[t])
+                    & solid[t - 1]
+                    & solid[t]
+                    & (idxs[t] != idxs[t - 1])
+                    & (drgb[t - 1] <= 1.5)
+                    & (tv[t - 1] <= 0.30)
+                )
+                if not cand.any():
+                    continue
+                ys, xs = np.nonzero(cand)
+                prev_i = idxs[t - 1, ys, xs]
+                curr_i = idxs[t, ys, xs]
+                allowed = (
+                    (is_dark[curr_i] == is_dark[prev_i])
+                    & (~((masks[t][ys, xs] | is_small[curr_i]) & (~is_small[prev_i])))
+                )
+                if not allowed.any():
+                    continue
+                ys, xs, prev_i, curr_i = ys[allowed], xs[allowed], prev_i[allowed], curr_i[allowed]
+                vt = votes_list[t] if use_votes else None
+                if vt is not None:
+                    vsum_cand = vt[:, ys, xs].sum(axis=0)
+                    prev_p = np.where(
+                        vsum_cand > 1e-9,
+                        vt[prev_i, ys, xs] / np.maximum(vsum_cand, np.float32(1e-9)),
+                        np.float32(0.0),
+                    )
+                    keep = prev_p >= 0.25
+                else:
+                    pix_lab = oklab(raw_rgb[t, ys, xs])
+                    keep = delta(pix_lab, self.lab[prev_i]) <= delta(pix_lab, self.lab[curr_i]) + 3.0
+                if keep.any():
+                    ky, kx, kp = ys[keep], xs[keep], prev_i[keep]
+                    idxs[t, ky, kx] = kp
+                    mapped[t][ky, kx, :3] = self.rgb[kp]
+                    masks[t][ky, kx] = is_small[kp]
+
+        for t in range(n):
+            idxs_list[t] = idxs[t]
 
     def _despeckle(self, a, idx):
         """Single pixels unlike all four solid neighbours take the most common neighbour colour (not outline, not accents)."""

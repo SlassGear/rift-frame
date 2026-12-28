@@ -190,6 +190,390 @@ class AlgorithmTests(unittest.TestCase):
         self.assertEqual(pp.normalize(long), long)  # renamed ids are stable across saves
         self.assertEqual(len({r["id"] for r in long["rules"]}), 3)
 
+    def test_builtin_presets_and_new_mapping_validation(self):
+        self.assertEqual(pp.BUILTIN_IDS, ("auto", "crisp-pixel", "edge-pixel", "clean-key"))
+        all_builtins = pp.builtin_profiles()
+        self.assertEqual(tuple(all_builtins), pp.BUILTIN_IDS)
+        for pid in pp.BUILTIN_IDS:
+            prof = pp.builtin_profile(pid)
+            self.assertEqual(prof["name"], pid)
+            self.assertEqual(pp.normalize(prof), prof)
+            self.assertEqual(all_builtins[pid], prof)
+        self.assertEqual(pp.builtin_profile("auto"), pp.auto_profile())
+        self.assertEqual(pp.builtin_profile("crisp-pixel")["mapping"]["sample_mode"], "mode_vote")
+        self.assertTrue(pp.builtin_profile("crisp-pixel")["mapping"]["temporal_lock"])
+        self.assertEqual(pp.builtin_profile("crisp-pixel")["mapping"]["accent_cover"], 0.30)
+        self.assertEqual(pp.builtin_profile("edge-pixel")["mapping"]["sample_mode"], "edge_snapped")
+        self.assertEqual(pp.builtin_profile("edge-pixel")["mapping"]["lightness_weight"], 1.6)
+        self.assertEqual(pp.builtin_profile("clean-key")["mapping"]["despill"], "auto")
+        self.assertEqual(pp.builtin_profile("clean-key")["mapping"]["temporal_motion_max"], 4.0)
+        self.assertEqual(pp.builtin_profile("clean-key")["mapping"]["temporal_tv_max"], 0.65)
+        with self.assertRaises(ValueError):
+            pp.builtin_profile("no-such-preset")
+        for bad in (
+            {"mapping": {"sample_mode": "nearest"}},
+            {"mapping": {"despill": "blue"}},
+            {"mapping": {"despill_max_px": 0}},
+            {"mapping": {"despill_max_px": 12.5}},
+            {"mapping": {"despill_max_px": True}},
+            {"mapping": {"temporal_motion_max": 0.1}},
+            {"mapping": {"temporal_tv_max": 0.95}},
+            {"mapping": {"edge_snap_warp": 1}},
+            {"mapping": {"temporal_lock": "yes"}},
+            {"mapping": {"temporal_hysteresis": 0}},
+        ):
+            with self.assertRaises(ValueError, msg=bad):
+                pp.normalize(bad)
+        # Digest changes whenever any new mapping parameter changes.
+        state = pp.extract([character()], pp.auto_profile())
+        base_digest = pp.Mapper(pp.auto_profile(), state).digest
+        for pid in ("crisp-pixel", "edge-pixel", "clean-key"):
+            self.assertNotEqual(pp.Mapper(pp.builtin_profile(pid), state).digest, base_digest)
+
+    def test_same_hue_vivid_accent_reaches_darker_shades_without_pulling_dull_colours(self):
+        state = {"colors": [
+            {"rgb": "#553829", "share": 0.45},
+            {"rgb": "#2d352d", "share": 0.25},
+            {"rgb": "#f0e0d0", "share": 0.29},
+            {"rgb": "#38dc38", "share": 0.01, "accent": True},
+        ]}
+        m = pp.Mapper(pp.auto_profile(), state)
+        # Darker vivid green shade (~13.8 ΔE from #38dc38, > default 8.0 radius, <= 22.0 same-hue vivid reach).
+        dark_orb = np.array([[0x22, 0xac, 0x22]])
+        self.assertEqual(m.output[m.index(dark_orb)[0]], "#38dc38")
+        # Low-chroma muted olive-grey still stays on base colours (never pulled by the vivid green accent).
+        dull = np.array([[0x46, 0x54, 0x46]])
+        self.assertNotEqual(m.output[m.index(dull)[0]], "#38dc38")
+        # Beyond 22.0 ΔE even same-hue vivid shade is bounded by the cap.
+        too_dark = np.array([[0x14, 0x8e, 0x14]])
+        self.assertNotEqual(m.output[m.index(too_dark)[0]], "#38dc38")
+
+    def test_despill_removes_small_boundary_spill_and_protects_interior_large_and_cyan(self):
+        img = np.zeros((40, 40, 4), np.uint8)
+        img[8:32, 8:32] = (*SKIN, 255)
+        img[8, 10:13, :3] = (20, 230, 20)        # 3-px boundary green spill -> must be cleaned
+        img[4, 15:17] = (20, 230, 20, 255)       # 2-px detached floating green spill -> must be cleaned
+        img[16:18, 16:18, :3] = (20, 230, 20)    # 4-px interior green eyes -> must be protected
+        img[25:32, 27:32, :3] = (20, 230, 20)    # 35-px large boundary green prop >= 12 -> must be protected
+        img[8, 20:23, :3] = (40, 220, 210)       # 3-px boundary cyan gem -> must be protected
+        cleaned = pp.despill_rgba(img, family="auto", max_px=12)
+        np.testing.assert_array_equal(cleaned[..., 3], img[..., 3])
+        np.testing.assert_array_equal(cleaned[8, 10:13, :3], np.broadcast_to(SKIN, (3, 3)))
+        np.testing.assert_array_equal(cleaned[4, 15:17, :3], np.broadcast_to(SKIN, (2, 3)))
+        np.testing.assert_array_equal(cleaned[16:18, 16:18, :3], img[16:18, 16:18, :3])
+        np.testing.assert_array_equal(cleaned[25:32, 27:32, :3], img[25:32, 27:32, :3])
+        np.testing.assert_array_equal(cleaned[8, 20:23, :3], img[8, 20:23, :3])
+        # Magenta auto-detection and red-lip protection.
+        m_img = np.zeros((40, 40, 4), np.uint8)
+        m_img[8:32, 8:32] = (*SKIN, 255)
+        m_img[8, 10:13, :3] = (240, 30, 230)     # 3-px boundary magenta spill -> cleaned
+        m_img[8, 20:23, :3] = LIP                # 3-px boundary red lip -> protected
+        m_img[25:32, 27:32, :3] = (240, 30, 230) # 35-px large boundary magenta prop -> protected
+        m_clean = pp.despill_rgba(m_img, family="auto", max_px=12)
+        np.testing.assert_array_equal(m_clean[8, 10:13, :3], np.broadcast_to(SKIN, (3, 3)))
+        np.testing.assert_array_equal(m_clean[8, 20:23, :3], m_img[8, 20:23, :3])
+        np.testing.assert_array_equal(m_clean[25:32, 27:32, :3], m_img[25:32, 27:32, :3])
+        # Clean frame without spill is untouched.
+        plain = np.zeros((32, 32, 4), np.uint8)
+        plain[6:26, 6:26] = (*SKIN, 255)
+        np.testing.assert_array_equal(pp.despill_rgba(plain, family="auto", max_px=12), plain)
+
+    def test_chroma_mask_calibration_and_despill_boundaries(self):
+        # Green mask: strip bright green + pale-white green fringe; protect bright teal/cyan + dark muted olive.
+        g_img = np.zeros((40, 40, 4), np.uint8)
+        g_img[8:32, 8:32] = (*SKIN, 255)
+        g_img[8, 10:12, :3] = (20, 230, 20)      # bright green spill -> stripped
+        g_img[8, 14:16, :3] = (225, 255, 225)    # pale green fringe near white -> stripped
+        g_img[8, 18:20, :3] = (20, 200, 165)     # bright teal/cyan -> protected
+        g_img[8, 22:24, :3] = (45, 65, 45)       # dark muted olive -> protected
+        g_img[8, 26:28, :3] = (55, 72, 55)       # low-chroma muted olive -> protected
+        g_mask = pp._chroma_mask(g_img[..., :3], g_img[..., 3] > 0, "green")
+        self.assertTrue(g_mask[8, 10:12].all())
+        self.assertTrue(g_mask[8, 14:16].all())
+        self.assertFalse(g_mask[8, 18:20].any())
+        self.assertFalse(g_mask[8, 22:24].any())
+        self.assertFalse(g_mask[8, 26:28].any())
+        g_clean = pp.despill_rgba(g_img, family="green", max_px=12)
+        np.testing.assert_array_equal(g_clean[8, 10:12, :3], np.broadcast_to(SKIN, (2, 3)))
+        np.testing.assert_array_equal(g_clean[8, 14:16, :3], np.broadcast_to(SKIN, (2, 3)))
+        np.testing.assert_array_equal(g_clean[8, 18:20, :3], g_img[8, 18:20, :3])
+        np.testing.assert_array_equal(g_clean[8, 22:24, :3], g_img[8, 22:24, :3])
+        np.testing.assert_array_equal(g_clean[8, 26:28, :3], g_img[8, 26:28, :3])
+
+        # Magenta mask: strip bright + pale-white magenta; protect crimson, blue-violet, and dark purple outline.
+        m_img = np.zeros((40, 40, 4), np.uint8)
+        m_img[8:32, 8:32] = (*SKIN, 255)
+        m_img[8, 10:12, :3] = (200, 40, 200)     # bright magenta spill -> stripped
+        m_img[8, 14:16, :3] = (255, 225, 255)    # pale magenta fringe near white -> stripped
+        m_img[8, 18:20, :3] = (220, 20, 80)      # crimson/red -> protected
+        m_img[8, 22:24, :3] = (85, 25, 200)      # blue-violet -> protected
+        m_img[8, 26:28, :3] = (60, 40, 75)       # dark purple armor outline -> protected
+        m_mask = pp._chroma_mask(m_img[..., :3], m_img[..., 3] > 0, "magenta")
+        self.assertTrue(m_mask[8, 10:12].all())
+        self.assertTrue(m_mask[8, 14:16].all())
+        self.assertFalse(m_mask[8, 18:20].any())
+        self.assertFalse(m_mask[8, 22:24].any())
+        self.assertFalse(m_mask[8, 26:28].any())
+        m_clean = pp.despill_rgba(m_img, family="magenta", max_px=12)
+        np.testing.assert_array_equal(m_clean[8, 10:12, :3], np.broadcast_to(SKIN, (2, 3)))
+        np.testing.assert_array_equal(m_clean[8, 14:16, :3], np.broadcast_to(SKIN, (2, 3)))
+        np.testing.assert_array_equal(m_clean[8, 18:20, :3], m_img[8, 18:20, :3])
+        np.testing.assert_array_equal(m_clean[8, 22:24, :3], m_img[8, 22:24, :3])
+        np.testing.assert_array_equal(m_clean[8, 26:28, :3], m_img[8, 26:28, :3])
+
+    def test_mode_vote_matches_dominant_source_coverage_and_keeps_alpha(self):
+        # 256x256 source made of 4x4 cells: 12 px HAIR + 4 px SKIN. Box-averaged sprite shifts toward grey.
+        src = np.zeros((256, 256, 4), np.uint8)
+        src[32:224, 32:224] = (*HAIR, 255)
+        for y in range(32, 224, 4):
+            for x in range(32, 224, 4):
+                src[y:y + 2, x:x + 2, :3] = SKIN
+        sprite = np.asarray(Image.fromarray(src, "RGBA").resize((64, 64), Image.Resampling.BOX))
+        state = {"colors": [
+            {"rgb": pp.hexc(OUTLINE), "share": 0.1},
+            {"rgb": pp.hexc(HAIR), "share": 0.45},
+            {"rgb": "#8085b0", "share": 0.25},  # intermediate colour close to the 75/25 box average
+            {"rgb": pp.hexc(SKIN), "share": 0.20},
+        ]}
+        prof = pp.normalize({"mapping": {"sample_mode": "mode_vote", "accent_protect": False}})
+        m = pp.Mapper(prof, state)
+        out, _ = m.apply(sprite, source=src, crop=(0, 0, 256, 256))
+        np.testing.assert_array_equal(out[..., 3], sprite[..., 3])
+        interior = out[10:54, 10:54, :3]
+        self.assertTrue(np.all(interior == HAIR))
+        # cell_votes agrees with cell_cover across all classes.
+        sidx = m.source_index(src, (0, 0, 256, 256))
+        votes = pp.cell_votes(sidx, len(m.output), (64, 64))
+        cover = pp.cell_cover(sidx, list(range(len(m.output))), (64, 64))
+        np.testing.assert_allclose(votes, cover, atol=1e-9)
+
+    def test_edge_snapped_cuts_robust_cells_and_shared_cuts(self):
+        # Build a 16x16 logical pixel grid with alternating 4px and 6px widths -> 80x80 source.
+        widths = [4 if i % 2 == 0 else 6 for i in range(16)]
+        true_cuts = np.concatenate(([0], np.cumsum(widths)))
+        src = np.zeros((80, 80, 4), np.uint8)
+        for gy in range(16):
+            for gx in range(16):
+                c = SKIN if (gx + gy) % 2 == 0 else HAIR
+                src[true_cuts[gy]:true_cuts[gy + 1], true_cuts[gx]:true_cuts[gx + 1]] = (*c, 255)
+        # Inject one noisy center pixel into cell (4, 4) to verify 5x5 median recovery.
+        cy4 = (true_cuts[4] + true_cuts[5]) // 2
+        cx4 = (true_cuts[4] + true_cuts[5]) // 2
+        src_noisy = src.copy()
+        src_noisy[cy4, cx4, :3] = (255, 0, 255)
+
+        x_lines, y_lines = pp.fit_edge_cuts(src, 16, 16, allow_warp=True)
+        self.assertEqual((len(x_lines), len(y_lines)), (17, 17))
+        self.assertTrue(np.all(np.diff(x_lines) > 0) and np.all(np.diff(y_lines) > 0))
+        self.assertLessEqual(np.max(np.abs(x_lines - true_cuts)), 1)
+        self.assertLessEqual(np.max(np.abs(y_lines - true_cuts)), 1)
+
+        rigid_x, rigid_y = pp.fit_edge_cuts(src, 16, 16, allow_warp=False)
+        self.assertTrue(np.all(np.diff(rigid_x) > 0) and np.all(np.diff(rigid_y) > 0))
+
+        recovered = pp.sample_robust_cells(src_noisy, true_cuts, true_cuts)
+        self.assertEqual(tuple(recovered[4, 4, :3]), SKIN)  # noisy center recovered by 5x5 median
+        self.assertEqual(tuple(recovered[5, 4, :3]), HAIR)  # coherent 3x3 keeps exact center
+
+        shared = pp.compute_shared_cuts([src] * 8, (0, 0, 80, 80), (16, 16), allow_warp=True)
+        self.assertIsNotNone(shared)
+        self.assertEqual((len(shared[0]), len(shared[1])), (17, 17))
+
+        sprite = np.asarray(Image.fromarray(src, "RGBA").resize((16, 16), Image.Resampling.NEAREST))
+        state = {"colors": [{"rgb": pp.hexc(OUTLINE), "share": 0.1}, {"rgb": pp.hexc(SKIN), "share": 0.45},
+                            {"rgb": pp.hexc(HAIR), "share": 0.45}]}
+        m = pp.Mapper(pp.builtin_profile("edge-pixel"), state)
+        mapped, _ = m.apply_sequence([sprite, sprite], sources=[src_noisy, src], crop=(0, 0, 80, 80))
+        np.testing.assert_array_equal(mapped[0][..., 3], sprite[..., 3])
+        self.assertEqual(tuple(mapped[0][4, 4, :3]), SKIN)
+
+    def test_temporal_lock_stabilizes_hold_flicker_and_preserves_motion(self):
+        # 5 frames of 16x16: frames 0..2 are a hold with tiny RGB jitter across the midpoint between two colours;
+        # frames 3..4 move significantly (skin -> hair across half the sprite).
+        c1, c2 = (120, 120, 120), (140, 140, 140)
+        mid_lo, mid_hi = (129, 129, 129), (131, 131, 131)
+        frames = []
+        for t in range(5):
+            f = np.zeros((16, 16, 4), np.uint8)
+            f[2:14, 2:14] = (*SKIN, 255)
+            if t < 3:
+                # Frames 0 & 2 lean slightly toward c1, frame 1 flickers by 2 RGB units toward c2.
+                f[6:10, 6:10, :3] = mid_hi if t == 1 else mid_lo
+            else:
+                f[2:14, 2:14, :3] = HAIR
+                f[6:10, 6:10, :3] = c2
+            frames.append(f)
+        state = {"colors": [
+            {"rgb": pp.hexc(SKIN), "share": 0.4}, {"rgb": pp.hexc(HAIR), "share": 0.3},
+            {"rgb": pp.hexc(c1), "share": 0.15}, {"rgb": pp.hexc(c2), "share": 0.15},
+        ]}
+        unlocked = pp.Mapper(pp.normalize({"mapping": {"temporal_lock": False}}), state)
+        u_frames, _ = unlocked.apply_sequence(frames)
+        # Without temporal lock, frame 1 flickers to a different colour than frames 0 and 2.
+        self.assertFalse(np.array_equal(u_frames[0][7, 7, :3], u_frames[1][7, 7, :3]))
+
+        locked = pp.Mapper(pp.normalize({"mapping": {"temporal_lock": True, "temporal_motion_max": 3.5}}), state)
+        l_frames, _ = locked.apply_sequence(frames)
+        # Hold run 0..2 is locked to ONE consistent colour with zero flicker.
+        np.testing.assert_array_equal(l_frames[0][6:10, 6:10, :3], l_frames[1][6:10, 6:10, :3])
+        np.testing.assert_array_equal(l_frames[1][6:10, 6:10, :3], l_frames[2][6:10, 6:10, :3])
+        # Real motion in frames 3..4 is preserved (not overwritten by frames 0..2).
+        self.assertEqual(tuple(l_frames[3][3, 3, :3]), HAIR)
+        self.assertEqual(tuple(l_frames[3][7, 7, :3]), c2)
+        for orig, res in zip(frames, l_frames):
+            np.testing.assert_array_equal(res[..., 3], orig[..., 3])
+
+    def test_temporal_hysteresis_kills_borderline_edge_flicker_on_unlocked_motion_frames(self):
+        # 2 frames with large global motion (raw_energy >> temporal_motion_max so NO hold run),
+        # plus one stationary 50/50 edge cell whose vote shifts from 55/45 (c1) to 45/55 (c2) (drgb <= 1.5, tv = 0.10).
+        c1, c2 = (120, 120, 120), (130, 130, 130)
+        src0 = np.zeros((64, 64, 4), np.uint8)
+        src1 = np.zeros((64, 64, 4), np.uint8)
+        src0[8:56, 8:56] = (*SKIN, 255)
+        src1[8:56, 8:56] = (*HAIR, 255)  # big global change -> raw_energy >> 3.5 -> no hold run!
+        # Cell (0,0) of a 16x16 sprite corresponds to source [0:4, 0:4] (16 pixels); use cell (2,2) -> [8:12, 8:12].
+        # Frame 0: 9 px c1 + 7 px c2 (56.25% c1). Frame 1: 7 px c1 + 9 px c2 (43.75% c1, 56.25% c2).
+        # drgb = |mean(src1)-mean(src0)| = (2/16)*10 = 1.25 <= 1.5, tv = 2/16 = 0.125 <= 0.30, prev_p = 0.4375 >= 0.25!
+        src0[8:12, 8:12, :3] = c2
+        src0[8:10, 8:12, :3] = c1
+        src0[10, 8, :3] = c1
+        src1[8:12, 8:12, :3] = c2
+        src1[8:10, 8:11, :3] = c1
+        src1[10, 8, :3] = c1
+        sprites = [np.asarray(Image.fromarray(s, "RGBA").resize((16, 16), Image.Resampling.NEAREST)) for s in (src0, src1)]
+        state = {"colors": [
+            {"rgb": pp.hexc(SKIN), "share": 0.4}, {"rgb": pp.hexc(HAIR), "share": 0.4},
+            {"rgb": pp.hexc(c1), "share": 0.1}, {"rgb": pp.hexc(c2), "share": 0.1},
+        ]}
+        no_hyst = pp.Mapper(pp.normalize({"mapping": {"sample_mode": "mode_vote", "temporal_lock": True,
+                                                      "temporal_hysteresis": False, "accent_protect": False}}), state)
+        nh, _ = no_hyst.apply_sequence(sprites, sources=[src0, src1], crop=(0, 0, 64, 64))
+        self.assertEqual(tuple(nh[0][2, 2, :3]), c1)
+        self.assertEqual(tuple(nh[1][2, 2, :3]), c2)  # flickers without hysteresis
+
+        with_hyst = pp.Mapper(pp.normalize({"mapping": {"sample_mode": "mode_vote", "temporal_lock": True,
+                                                        "temporal_hysteresis": True, "accent_protect": False}}), state)
+        wh, _ = with_hyst.apply_sequence(sprites, sources=[src0, src1], crop=(0, 0, 64, 64))
+        self.assertEqual(tuple(wh[0][2, 2, :3]), c1)
+        self.assertEqual(tuple(wh[1][2, 2, :3]), c1)  # hysteresis keeps c1!
+        self.assertEqual(tuple(wh[1][8, 8, :3]), HAIR)  # global motion unaffected
+
+    def test_temporal_lock_guards_accents_outline_and_keeps_edge_pixel_warped_cuts(self):
+        # 1. Hold-run locking & hysteresis never overwrite protected accents with non-accents,
+        #    never overwrite outline-dark pixels, and never insert outline-dark pixels.
+        dark_out = (58, 58, 58)   # OKLab L ~ 0.348 < 0.36 -> outline-dark
+        mid_grey = (72, 72, 72)   # OKLab L ~ 0.402 >= 0.36 -> non-dark, close RGB so drgb <= 1.5
+        accent = (220, 60, 70)    # LIP accent
+        state = {"colors": [
+            {"rgb": pp.hexc(dark_out), "share": 0.25},
+            {"rgb": pp.hexc(mid_grey), "share": 0.25},
+            {"rgb": pp.hexc(SKIN), "share": 0.25},
+            {"rgb": pp.hexc(HAIR), "share": 0.24},
+            {"rgb": pp.hexc(accent), "share": 0.01, "accent": True},
+        ]}
+        # 3-frame hold on 16x16 sprite / 64x64 source (4x4 = 16 subpixels per cell).
+        srcs = []
+        for t in range(3):
+            s = np.zeros((64, 64, 4), np.uint8)
+            s[8:56, 8:56] = (*SKIN, 255)
+            # Cell (4, 4) -> [16:20, 16:20]: 6/16 (37.5%) accent on frames 0 & 2 (restored!), 5/16 (31.25%) on frame 1.
+            # Aggregated votes favor SKIN (31/48 > 17/48), yet protected accents on frames 0 & 2 must NOT be overwritten.
+            s[16:20, 16:20, :3] = SKIN
+            s[16, 16:20, :3] = accent
+            s[17, 16:18 if t != 1 else 17, :3] = accent
+            # Cell (6, 6) -> [24:28, 24:28]: frame 0 has 9/16 dark_out (mapped dark_out), frames 1 & 2 have 9/16 mid_grey.
+            s[24:28, 24:28, :3] = mid_grey if t != 0 else dark_out
+            s[24:26, 24:27, :3] = dark_out if t != 0 else mid_grey
+            s[26, 24, :3] = dark_out if t != 0 else mid_grey
+            # Cell (8, 8) -> [32:36, 32:36]: frames 0 & 1 have 9/16 dark_out, frame 2 has 9/16 mid_grey (must not insert dark_out).
+            # Give (8, 9) a mid_grey neighbour so (8, 8) is not a 1px isolated speckle when despeckle=True.
+            s[32:36, 36:40, :3] = mid_grey
+            s[32:36, 32:36, :3] = dark_out if t != 2 else mid_grey
+            s[32:34, 32:35, :3] = mid_grey if t != 2 else dark_out
+            s[34, 32, :3] = mid_grey if t != 2 else dark_out
+            srcs.append(s)
+        sprites = [np.asarray(Image.fromarray(s, "RGBA").resize((16, 16), Image.Resampling.NEAREST)) for s in srcs]
+        m = pp.Mapper(pp.normalize({"mapping": {
+            "sample_mode": "mode_vote", "temporal_lock": True, "temporal_hysteresis": True,
+            "accent_protect": True, "accent_cover": 0.34, "despeckle": True,
+        }}), state)
+        out, masks = m.apply_sequence(sprites, sources=srcs, crop=(0, 0, 64, 64))
+        self.assertEqual(tuple(out[0][4, 4, :3]), accent)
+        self.assertEqual(tuple(out[2][4, 4, :3]), accent)
+        self.assertTrue(masks[0][4, 4] and masks[2][4, 4])
+        self.assertEqual(tuple(out[0][6, 6, :3]), dark_out)   # outline-dark never overwritten
+        self.assertEqual(tuple(out[2][8, 8, :3]), mid_grey)   # outline-dark never inserted
+        # Every True entry in masks[t] must actually be a protected accent colour in mapped[t].
+        accent_rgbs = {tuple(m.rgb[i].tolist()) for i in m.small_idx}
+        for frame_out, mask in zip(out, masks):
+            for y, x in zip(*np.nonzero(mask)):
+                self.assertIn(tuple(frame_out[y, x, :3].tolist()), accent_rgbs)
+
+        # 2. Motion frames (no hold run): hysteresis also respects accent & outline-dark guards.
+        m_src0 = np.zeros((64, 64, 4), np.uint8)
+        m_src1 = np.zeros((64, 64, 4), np.uint8)
+        m_src0[8:56, 8:56] = (*SKIN, 255)
+        m_src1[8:56, 8:56] = (*HAIR, 255)  # large global motion -> no hold run
+        # Cell (4, 4): frame 0 has 5/16 accent (SKIN), frame 1 has 6/16 accent (restored LIP). drgb small, tv small.
+        for s_arr, n_acc in ((m_src0, 5), (m_src1, 6)):
+            s_arr[16:20, 16:20, :3] = SKIN
+            s_arr[16, 16:20, :3] = accent
+            s_arr[17, 16:16 + (n_acc - 4), :3] = accent
+        # Cell (6, 6): frame 0 = mid_grey (9/16), frame 1 = dark_out (9/16) -> hysteresis must not overwrite dark_out.
+        m_src0[24:28, 24:28, :3] = mid_grey
+        m_src0[24:26, 24:27, :3] = dark_out
+        m_src0[26, 24, :3] = dark_out
+        m_src1[24:28, 24:28, :3] = dark_out
+        m_src1[24:26, 24:27, :3] = mid_grey
+        m_src1[26, 24, :3] = mid_grey
+        # Cell (8, 8): frame 0 = dark_out (9/16), frame 1 = mid_grey (9/16) -> hysteresis must not insert dark_out.
+        m_src0[32:36, 36:40, :3] = mid_grey
+        m_src1[32:36, 36:40, :3] = mid_grey
+        m_src0[32:36, 32:36, :3] = dark_out
+        m_src0[32:34, 32:35, :3] = mid_grey
+        m_src0[34, 32, :3] = mid_grey
+        m_src1[32:36, 32:36, :3] = mid_grey
+        m_src1[32:34, 32:35, :3] = dark_out
+        m_src1[34, 32, :3] = dark_out
+        m_sprites = [np.asarray(Image.fromarray(s, "RGBA").resize((16, 16), Image.Resampling.NEAREST)) for s in (m_src0, m_src1)]
+        m_out, m_masks = m.apply_sequence(m_sprites, sources=[m_src0, m_src1], crop=(0, 0, 64, 64))
+        self.assertEqual(tuple(m_out[1][4, 4, :3]), accent)
+        self.assertTrue(m_masks[1][4, 4])
+        self.assertEqual(tuple(m_out[1][6, 6, :3]), dark_out)
+        self.assertEqual(tuple(m_out[1][8, 8, :3]), mid_grey)
+
+        # 3. edge-pixel holds must lock using mode of run_idxs, preserving warped cuts (not uniform cell_votes).
+        # 160x160 -> 16x16 (step=10, win=4) with alternating 14px / 6px cells on BOTH axes:
+        # warped cell (1, 1) is [14:20, 14:20] (36 px), while uniform cell (1, 1) is [10:20, 10:20] (100 px),
+        # so 64% of the uniform cell belongs to neighbours (SKIN) while 100% of the warped cell is c1/c2!
+        widths = [14 if i % 2 == 0 else 6 for i in range(16)]
+        true_cuts = np.concatenate(([0], np.cumsum(widths)))
+        c1, c2 = (120, 120, 120), (140, 140, 140)
+        mid_lo, mid_hi = (129, 129, 129), (131, 131, 131)
+        base_src = np.zeros((160, 160, 4), np.uint8)
+        for gy in range(16):
+            for gx in range(16):
+                c = c1 if (gx % 2 == 1 and gy % 2 == 1) else SKIN
+                base_src[true_cuts[gy]:true_cuts[gy + 1], true_cuts[gx]:true_cuts[gx + 1]] = (*c, 255)
+        # Frames 0 & 2 lean toward c1, frame 1 flickers by 2 RGB units toward c2 at warped cell (1, 1):
+        # drgb <= 2 so hold-run locking fires; uniform cell_votes would vote SKIN (64%), while run_idxs mode keeps c1!
+        s0 = base_src.copy()
+        s1 = base_src.copy()
+        s2 = base_src.copy()
+        s0[true_cuts[1]:true_cuts[2], true_cuts[1]:true_cuts[2], :3] = mid_lo
+        s1[true_cuts[1]:true_cuts[2], true_cuts[1]:true_cuts[2], :3] = mid_hi
+        s2[true_cuts[1]:true_cuts[2], true_cuts[1]:true_cuts[2], :3] = mid_lo
+        e_srcs = [s0, s1, s2]
+        e_sprites = [np.asarray(Image.fromarray(s, "RGBA").resize((16, 16), Image.Resampling.NEAREST)) for s in e_srcs]
+        e_state = {"colors": [
+            {"rgb": pp.hexc(OUTLINE), "share": 0.1}, {"rgb": pp.hexc(SKIN), "share": 0.6},
+            {"rgb": pp.hexc(c1), "share": 0.15}, {"rgb": pp.hexc(c2), "share": 0.15},
+        ]}
+        edge_m = pp.Mapper(pp.builtin_profile("edge-pixel"), e_state)
+        e_out, _ = edge_m.apply_sequence(e_sprites, sources=e_srcs, crop=(0, 0, 160, 160))
+        for frame_out in e_out:
+            self.assertEqual(tuple(frame_out[1, 1, :3]), c1)
+
 
 class ProjectTests(unittest.TestCase):
     def setUp(self):
@@ -447,6 +831,141 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(shared["samples"], [])
         self.assertTrue(saved["palette"])
 
+    def test_builtin_presets_library_and_sequence_cache_consistency(self):
+        listed = self.studio.dispatch("post.profiles", {})
+        builtin_ids = [row["id"] for row in listed if row["builtin"]]
+        self.assertEqual(builtin_ids, list(pp.BUILTIN_IDS))
+        for pid in pp.BUILTIN_IDS:
+            with self.assertRaises(ValueError):
+                self.studio.dispatch("post.profile.delete", {"id": pid})
+            # Saving with a built-in id creates a new user profile instead of overwriting it.
+            saved = self.studio.dispatch("post.profile.save", {"id": pid, "profile": pp.builtin_profile(pid)})
+            self.assertTrue(saved["id"].startswith("u-"))
+            self.studio.dispatch("post.profile.delete", {"id": saved["id"]})
+
+        for pid in ("crisp-pixel", "edge-pixel", "clean-key"):
+            prof = pp.builtin_profile(pid)
+            value = {"enabled": True, "profile": prof, "profile_id": pid, "samples": []}
+            self.call("post.save", settings=value)
+            variant = self.render["variants"][0]
+            first_path = variant["frames"][0]["path"]
+            cached_first = Path(self.studio.dispatch("post.asset", {"project": self.id, "path": first_path}))
+            # Sequence-aware presets cache all frames of the variant together on first request.
+            for row in variant["frames"]:
+                self.assertTrue((cached_first.parent / Path(row["path"]).name).is_file())
+            prev = self.call("post.preview", settings=value, render=self.render["id"], size=variant["size"])
+            for row, prow in zip(variant["frames"], prev["frames"]):
+                c_img = np.asarray(Image.open(cached_first.parent / Path(row["path"]).name).convert("RGBA"))
+                p_file = self.studio.dispatch("post.file", {"batch": prev["batch"], "name": prow["post"]})
+                p_img = np.asarray(Image.open(p_file).convert("RGBA"))
+                np.testing.assert_array_equal(c_img, p_img)
+            # Export matches cached canvas frames pixel-for-pixel too.
+            exp_out = self.temp / f"exp-{pid}"
+            exp_out.mkdir()
+            folder = Path(self.call("sprites.export", folder=str(exp_out), ids=[self.render["id"]], sizes=[variant["size"]])["folder"])
+            for row in variant["frames"]:
+                c_img = np.asarray(Image.open(cached_first.parent / Path(row["path"]).name).convert("RGBA"))
+                e_img = np.asarray(Image.open(folder / f"Walk-S/{variant['size']}/frames" / Path(row["path"]).name).convert("RGBA"))
+                np.testing.assert_array_equal(c_img, e_img)
+
+    def test_legacy_project_json_normalizes_missing_mapping_keys(self):
+        legacy_mapping = {
+            "lightness_weight": 1.5, "accent_protect": True, "accent_cover": 0.34, "protect_share": 0.02,
+            "outline_lightness": 0.36, "merge_threshold": 0.0, "despeckle": False, "accent_radius": 8.0,
+        }
+        legacy_profile = {**pp.auto_profile(), "mapping": legacy_mapping}
+        # Case 1: legacy project without resolved palette (ready() resolves and saves using expect=value).
+        self.p.set("postprocess", {
+            "enabled": True, "profile": legacy_profile, "profile_id": "auto",
+            "samples": [], "palette": None, "digest": None, "output": None,
+        })
+        loaded = post.settings(self.p)
+        self.assertEqual(loaded["profile"]["mapping"], pp.auto_profile()["mapping"])
+        st = self.call("post.state")
+        self.assertEqual(st["settings"]["profile"]["mapping"], pp.auto_profile()["mapping"])
+        self.assertTrue(st["palette"] and st["digest"])
+        prev = self.call("post.preview", settings=loaded, render=self.render["id"], size=128)
+        self.assertEqual(len(prev["frames"]), 3)
+        # Case 2: legacy project WITH an existing palette & stale old-schema digest.
+        self.p.set("postprocess", {
+            "enabled": True, "profile": legacy_profile, "profile_id": "auto",
+            "samples": [], "palette": st["palette"], "digest": "legacy-8-key-digest", "output": st["output"],
+        })
+        first_path = self.render["variants"][0]["frames"][0]["path"]
+        cached = Path(self.studio.dispatch("post.asset", {"project": self.id, "path": first_path}))
+        self.assertTrue(cached.is_file())
+        exported = self.export()
+        exported_prof = json.loads((exported / "postprocess-profile.json").read_text(encoding="utf-8"))
+        self.assertEqual(exported_prof["mapping"], pp.auto_profile()["mapping"])
+
+    def test_despill_auto_without_temporal_lock_matches_preview_and_export(self):
+        # Build a 3-frame clip where frame 0 has 1px magenta boundary spill (0 green) and frames 1..2 each have
+        # 4px green boundary spill (0 magenta). Sequence-level despill="auto" picks "green" (8 > 1), whereas
+        # single-frame despill="auto" on frame 0 would mistakenly pick "magenta".
+        spill_files = []
+        for i in range(3):
+            img = np.zeros((256, 256, 4), np.uint8)
+            img[64:192, 64:192] = (*SKIN, 255)
+            img[64:192, 64:68, :3] = OUTLINE
+            if i == 0:
+                img[64:66, 120:122, :3] = (240, 30, 230)  # small magenta spill on frame 0 only
+            else:
+                img[64:68, 120:126, :3] = (20, 230, 20)   # larger total green spill across frames 1..2
+            path = self.temp / f"spill-{i}.png"
+            Image.fromarray(img, "RGBA").save(path)
+            spill_files.append(path)
+        sid, rid = project.uid(), project.uid()
+        src_item = self.p.put("source", pixels.ingest(
+            self.root, self.p.owned("assets", sid), spill_files, label="Spill", direction="S",
+            mode="rgba", provenance={"provider": "imported-png"},
+        ), sid)
+        rnd = self.p.put("render", pixels.process(self.root, self.p.owned("runs", rid) / "sprites", src_item, {}), rid)
+        prof = pp.normalize({"mapping": {"sample_mode": "sprite", "despill": "auto", "temporal_lock": False}})
+        value = {"enabled": True, "profile": prof, "profile_id": "auto", "samples": []}
+        self.call("post.save", settings=value)
+        variant = rnd["variants"][0]
+        cached_first = Path(self.studio.dispatch("post.asset", {"project": self.id, "path": variant["frames"][0]["path"]}))
+        for row in variant["frames"]:
+            self.assertTrue((cached_first.parent / Path(row["path"]).name).is_file())
+        prev = self.call("post.preview", settings=value, render=rnd["id"], size=variant["size"])
+        exp_out = self.temp / "exp-despill-auto"
+        exp_out.mkdir()
+        folder = Path(self.call("sprites.export", folder=str(exp_out), ids=[rnd["id"]], sizes=[variant["size"]])["folder"])
+        for row, prow in zip(variant["frames"], prev["frames"]):
+            c_img = np.asarray(Image.open(cached_first.parent / Path(row["path"]).name).convert("RGBA"))
+            p_file = self.studio.dispatch("post.file", {"batch": prev["batch"], "name": prow["post"]})
+            p_img = np.asarray(Image.open(p_file).convert("RGBA"))
+            e_img = np.asarray(Image.open(folder / f"Spill-S/{variant['size']}/frames" / Path(row["path"]).name).convert("RGBA"))
+            np.testing.assert_array_equal(c_img, p_img)
+            np.testing.assert_array_equal(c_img, e_img)
+
+        # Verify _write_cache_frame cleans up temporary files on error and concurrent save does not resurrect old cache.
+        fail_dir = self.temp / "tmp-cleanup"
+        fail_dir.mkdir()
+        with self.assertRaises(ValueError):
+            post._write_cache_frame(fail_dir / "out.png", np.zeros((4, 4, 3), np.uint8))  # wrong channel count -> fails
+        self.assertEqual(list(fail_dir.glob("*.tmp")), [])
+
+        first_digest = self.p.get("postprocess")["digest"]
+        shutil.rmtree(self.root / "post-cache", ignore_errors=True)
+        real_apply = post.apply_rows
+
+        def racing_apply(p, render, rows, m, **kwargs):
+            post.apply_rows = real_apply
+            res = real_apply(p, render, rows, m, **kwargs)
+            # Simulate a concurrent save() switching settings and pruning first_digest mid-build.
+            self.enable(mapping={"lightness_weight": 2.4})
+            return res
+
+        post.apply_rows = racing_apply
+        try:
+            fresh = Path(post.cached_frame(self.p, variant["frames"][0]["path"]))
+        finally:
+            post.apply_rows = real_apply
+        self.assertFalse((self.root / "post-cache" / first_digest).exists())
+        self.assertTrue(fresh.is_file())
+        self.assertTrue(fresh.is_relative_to(self.root / "post-cache" / self.p.get("postprocess")["digest"]))
+
 
 class ModuleTests(unittest.TestCase):
     def test_engine_and_cli_stay_out_of_studio(self):
@@ -518,6 +1037,19 @@ class ModuleTests(unittest.TestCase):
                 with self.assertRaisesRegex((ValueError, OSError), message):
                     post_cli.run(kwargs.pop("frames", frames), tmp / "o4", **kwargs)
                 self.assertFalse((tmp / "o4").exists())
+            # Built-in preset names work directly with --profile on the CLI.
+            for preset in ("crisp-pixel", "edge-pixel", "clean-key"):
+                preset_out = tmp / f"out-{preset}"
+                preset_args = ["postprocess", *map(str, frames), "--output", str(preset_out),
+                               "--profile", preset, "--originals", *map(str, originals), "--crop", "0,0,256,256"]
+                res = cli.execute(cli.parser().parse_args(preset_args))
+                self.assertEqual(res["frames"], 2)
+                self.assertEqual(json.loads((preset_out / "postprocess-profile.json").read_text(encoding="utf-8")),
+                                 pp.builtin_profile(preset))
+                pal = set(res["colors"])
+                for frame in frames:
+                    a = np.asarray(Image.open(preset_out / frame.name).convert("RGBA"))
+                    self.assertLessEqual({pp.hexc(c) for c in a[a[..., 3] > 0][:, :3]}, pal)
 
     def test_desktop_allowlist_matches_the_worker_operations(self):
         host = (Path(__file__).parents[1] / "desktop" / "postprocess-host.cjs").read_text()
