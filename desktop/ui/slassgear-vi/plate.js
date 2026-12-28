@@ -79,6 +79,40 @@ if ('IntersectionObserver' in globalThis) scope.IntersectionObserver = globalThi
     decal(dir, d) { const f = this.face(dir); const o = { op: 1, rot: 0, c: [0, 0], dx: 0, dy: 0, ...d }; f.decals.push(o); return o; }
     uv(dir, p) { const f = this.face(dir), q = sub(p, f.o); return [dot(q, f.u), dot(q, f.v)]; }
   }
+  /* ---------- 去掉埋进别的零件里的那一截 ----------
+     两个实体互相插着时不存在分离面，谁先画都会错（穿帮）。同一个节点里的零件相对不动，建好后把插进去、
+     本来就看不见的部分沿对方的面切平，两者就只是贴着。切掉的部分必须整个在对方体内，否则不切，要改模型。 */
+  const slice = (A, n, d) => { // 按平面 n·x = d 切开：[外侧含切口的点, 内侧含切口的点]
+    const h = A.verts.map(v => dot(n, v) - d), out = [], inn = [], edges = new Set();
+    A.verts.forEach((v, i) => { if (h[i] > -1e-6) out.push(v); if (h[i] < 1e-6) inn.push(v); });
+    for (const f of A.faces) f.idx.forEach((i, k) => { const j = f.idx[(k + 1) % f.idx.length], key = Math.min(i, j) + ',' + Math.max(i, j); if (h[i] * h[j] >= 0 || Math.min(Math.abs(h[i]), Math.abs(h[j])) < 1e-6 || edges.has(key)) return; edges.add(key); const t = h[i] / (h[i] - h[j]), q = A.verts[i].map((v, a) => v + (A.verts[j][a] - v) * t); out.push(q); inn.push(q); });
+    return [out, inn];
+  };
+  const trim = (A, B) => { // 能把 A 埋在 B 里的部分切掉就切，返回是否动了
+    for (const f of B.faces) {
+      const d = dot(f.n, B.verts[f.idx[0]]), h = A.verts.map(v => dot(f.n, v) - d);
+      if (Math.min(...h) > -.05 || Math.max(...h) < .5) continue;
+      const [out, inn] = slice(A, f.n, d);
+      if (!inn.every(p => B.faces.every(g => dot(g.n, p) - dot(g.n, B.verts[g.idx[0]]) < .3))) continue;
+      const faces = hullFaces(out);
+      for (const g of faces) { const o = A.faces.find(x => dot(x.n, g.n) > .99999); if (o) { g.decals = o.decals; if (o.u) Object.assign(g, { u: o.u, v: o.v, o: o.o }); } } // 贴花仍按原来的面心定位
+      A.verts = out; A.faces = faces;
+      return true;
+    }
+    return false;
+  };
+  const settle = node => {
+    for (const k of node.kids) { // 固定的子节点把零件并进来，才能和这边的一起算
+      settle(k);
+      if (!k.fixed) continue;
+      const m = euler(...k.rot), put = p => mul(m, p).map((v, i) => v + k.at[i]);
+      for (const s of k.solids) { s.node = node; s.verts = s.verts.map(put); for (const f of s.faces) { f.n = mul(m, f.n); if (f.u) { f.u = mul(m, f.u); f.v = mul(m, f.v); f.o = put(f.o); } } }
+      node.solids.push(...k.solids); k.solids = [];
+    }
+    const L = node.solids.filter(s => s.mat);
+    for (const A of L) for (const B of L) if (A !== B) trim(A, B);
+  };
+
   class Node {
     constructor(at = [0, 0, 0], rot = [0, 0, 0]) { this.at = at.slice(); this.rot = rot.slice(); this.kids = []; this.solids = []; }
   }
@@ -90,7 +124,8 @@ if ('IntersectionObserver' in globalThis) scope.IntersectionObserver = globalThi
     /* 斜条警示纹 */
     hazard: (w, h, n, sl = .8) => Array.from({ length: n }, (_, i) => { const s = w / n, x = -w / 2 + i * s; return [[x, -h / 2], [x + s * .5, -h / 2], [x + s * .5 + s * sl * .5, h / 2], [x + s * sl * .5, h / 2]]; }),
     grid: (g, ch, s, u = 0, v = 0) => { const W = g[0].length, H = g.length; return V.pixelRuns(g, { [ch]: 1 }).map(r => S.R(u + (r.x + r.w / 2 - W / 2) * s, v + (H / 2 - r.y - r.h / 2) * s, r.w * s, r.h * s)); },
-    g(p, at, rot) { const n = new Node(at, rot); p.kids.push(n); return n; },
+    /* fixed：相对父节点永远不动，零件建好后并进父节点 */
+    g(p, at, rot, fixed = false) { const n = new Node(at, rot); n.fixed = fixed; p.kids.push(n); return n; },
     hull: (p, pts, mat = 'steel', o) => new Solid(p, pts, hullFaces(pts), mat, o),
     box(p, [x, y, z], [w, h, d], mat = 'steel', o = {}) {
       const [tx, tz] = Array.isArray(o.top) ? o.top : [o.top ?? 1, o.top ?? 1], pts = [];
@@ -109,7 +144,15 @@ if ('IntersectionObserver' in globalThis) scope.IntersectionObserver = globalThi
       for (const c of [a, b]) for (const [s, t] of V.ngon(n, r, 180 / n)) pts.push([0, 1, 2].map(i => c[i] + e[i] * s + g[i] * t));
       return S.hull(p, pts, mat);
     },
-    tube: (p, pts, r, mat, n = 6) => pts.slice(1).map((b, i) => S.seg(p, pts[i], b, r, n, mat)),
+    /* 弯管：拐角按角平分面斜接，相邻两节只贴着、不互相插 */
+    tube(p, pts, r, mat, n = 6) {
+      const D = pts.slice(1).map((b, i) => norm(sub(b, pts[i])));
+      return D.map((d, i) => {
+        const e = norm(cross(d, Math.abs(d[1]) > .9 ? [1, 0, 0] : [0, 1, 0])), g = cross(d, e), out = [];
+        for (const [c, q] of [[pts[i], D[i - 1]], [pts[i + 1], D[i + 1]]]) { const m = q ? norm(d.map((v, a) => v + q[a])) : d; for (const [s, t] of V.ngon(n, r, 180 / n)) { const w = e.map((v, a) => v * s + g[a] * t), k = -dot(w, m) / dot(d, m); out.push(w.map((v, a) => c[a] + v + d[a] * k)); } }
+        return S.hull(p, out, mat);
+      });
+    },
     ball(p, [x, y, z], r, mat) { const pts = [[x, y + r, z], [x, y - r, z]]; for (const l of [-45, 0, 45]) for (const [a, b] of V.ngon(8, r * Math.cos((l * Math.PI) / 180), 22.5)) pts.push([x + a, y + r * Math.sin((l * Math.PI) / 180), z + b]); return S.hull(p, pts, mat); },
     /* 双面薄片：玻璃、全息、光束。flat 为固定颜色，不受光 */
     plane(p, pts, flat, o = {}) { const n = norm(cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]))), idx = pts.map((_, i) => i); return new Solid(p, pts, [{ idx, n, decals: [] }, { idx: idx.slice().reverse(), n: n.map(v => -v), decals: [] }], null, { flat, ...o }); },
@@ -143,6 +186,7 @@ if ('IntersectionObserver' in globalThis) scope.IntersectionObserver = globalThi
       this.t = 0; this.a = -1; this.open = false; this.pool = []; this.last = 0; this.raf = 0; this.visible = true;
       this.root = new Node(); this.under = [];
       this.pose = def.build({ ...S, root: this.root, under: (pts, stroke, sw = 1, op = 1, close = false) => { const l = { pts, stroke, sw, op, close }; this.under.push(l); return l; } }, u, T);
+      settle(this.root);
       this.list = []; const walk = n => { this.list.push(...n.solids); n.kids.forEach(walk); }; walk(this.root);
       const s = (this.svg = document.createElementNS(NS, 'svg'));
       s.setAttribute('viewBox', o.viewBox || '-160 -160 320 320'); s.setAttribute('class', 'sg-mech');
@@ -326,30 +370,32 @@ SGVI.MECHS['01'] = {
     // 腿脚
     for (const s of [-1, 1]) {
       box(r, [s * 33, -103, 0], [40, 18, 40], 'steel', { top: [.6, .55] });
-      for (const k of [-1, 0, 1]) box(r, [s * 33 + k * 14, -106, 28 - Math.abs(k) * 3], [12, 12, 20], 'light', { top: [.75, .55], sz: -3 });
+      for (const k of [-1, 0, 1]) box(r, [s * 33 + k * 14, -106, k ? 27.6 : 29.1], [12, 12, k ? 15 : 18], 'light', { top: [.75, .55], sz: -3 });
       box(r, [s * 33, -105, -25], [22, 13, 12], 'dark');
-      box(r, [s * 32, -70, -1], [27, 48, 24], 'steel', { top: [.9, 1.1] });
-      const guard = S.hull(r, [[s * 32 - 11, -88, 10], [s * 32 + 11, -88, 10], [s * 32 + 13, -56, 11], [s * 32 - 13, -56, 11], [s * 32, -90, 18], [s * 32 - 5, -54, 20], [s * 32 + 5, -54, 20], [s * 32, -47, 13]]); void guard;
+      box(r, [s * 32, -73.3, -1], [27, 41.4, 24], 'steel', { top: [.9, 1.1] });
+      const guard = S.hull(r, [[s * 32 - 11, -88, 11.3], [s * 32 + 11, -88, 11.3], [s * 32 + 13, -56, 12.3], [s * 32 - 13, -56, 12.3], [s * 32, -90, 18], [s * 32 - 5, -54, 20], [s * 32 + 5, -54, 20], [s * 32, -47, 13]]); void guard;
       for (const e of [-1, 1]) box(r, [s * 32 + e * 11, -40, 1], [4, 25, 25], 'light', { top: .9 });
-      S.cyl(r, [s * 31, -40, 1], 'x', 11, 30, 10, 'dark').decal(s < 0 ? 'left' : 'right', { polys: [S.C(0, 0, 6)], fill: '#6b7a91' });
-      box(r, [s * 28, -14, 2], [27, 38, 28], 'steel', { top: [.8, .9] }).decal('front', { polys: [R(s * 7, 6, 2, 18)], fill: red });
+      S.cyl(r, [s * 32, -40, 1], 'x', 11, 18, 10, 'dark'); S.cyl(r, [s * 19 - s * 1.5, -40, 1], 'x', 11, 3, 10, 'dark'); S.cyl(r, [s * 45.8, -40, 1], 'x', 11, 1.6, 10, 'dark').decal(s < 0 ? 'left' : 'right', { polys: [S.C(0, 0, 6)], fill: '#6b7a91' });
+      box(r, [s * 28, -11.2, 2], [27, 32.4, 28], 'steel', { top: [.8, .9] }).decal('front', { polys: [R(s * 7, 3.2, 2, 18)], fill: red });
     }
     // 腰胯、胸
     box(r, [0, 2, 2], [22, 28, 22], 'steel', { top: [1.7, 1.2] }); box(r, [0, 20, 0], [30, 9, 20], 'dark');
     const chest = S.hull(r, [[-30, 25, -20], [30, 25, -20], [48, 44, -20], [44, 70, -20], [-44, 70, -20], [-48, 44, -20], [-20, 28, 22], [20, 28, 22], [38, 44, 26], [34, 66, 16], [-34, 66, 16], [-38, 44, 26]]);
     const engine = [-22, 22].map(x => chest.decal([0, -.15, 1], { polys: [5, 0, -5].map(y => [[x - 9, y - 1.4 - Math.sign(x) * -1.5], [x + 9, y - 1.4 - Math.sign(x) * 1.5], [x + 9, y + 1.4 - Math.sign(x) * 1.5], [x - 9, y + 1.4 - Math.sign(x) * -1.5]]), fill: red }));
-    S.hull(r, [[-13, 26, 20], [13, 26, 20], [15, 42, 26], [9, 60, 21], [-9, 60, 21], [-15, 42, 26], [-9, 28, 26], [9, 28, 26], [10, 42, 31], [-10, 42, 31]], 'light');
+    // 胸甲护板跟着胸口的折线分上下两片，贴在外面
+    S.hull(r, [[-13, 28, 22.1], [13, 28, 22.1], [15, 44, 26.1], [-15, 44, 26.1], [-9, 28, 26], [9, 28, 26], [10, 44, 31], [-10, 44, 31]], 'light');
+    S.hull(r, [[15, 44, 26.1], [-15, 44, 26.1], [9, 60, 18.8], [-9, 60, 18.8], [10, 44, 31], [-10, 44, 31], [9, 60, 21], [-9, 60, 21]], 'light');
     chest.decal('back', { line: [[[-34, 18], [34, 18]], [[0, 18], [0, -14]]], stroke: '#1b1f28', sw: 1.4 });
     for (const s of [-1, 1]) { box(r, [s * 24, 73, -4], [18, 9, 24], 'steel', { top: [.7, .8] }); box(r, [s * 26, 3, 3], [15, 14, 22], 'dark', { top: [.8, 1] }); }
     // 沉头独眼
     const head = S.g(r, [0, 78, 4]);
-    box(head, [0, 0, 0], [26, 18, 24], 'steel', { top: [.72, .7] }); box(head, [0, -2, 11.6], [20, 7, 3], 'dark'); const eye = box(head, [0, -2, 13.6], [16, 2.8, 1.4], 'sig'); box(head, [0, 9.8, 0], [7, 3, 18], 'light');
+    box(head, [0, 0, 0], [26, 18, 24], 'steel', { top: [.72, .7] }); box(head, [0, -2, 11.6], [20, 7, 3], 'dark'); const eye = box(head, [0, -2, 13.6], [16, 2.8, 1.4], 'sig'); box(head, [0, 10.5, 0], [7, 3, 18], 'light');
     // 背部双引擎槽
     for (const x of [-22, 22]) { const b = box(r, [x, 46, -26], [22, 30, 11], 'dark'); b.decal('back', { polys: [6, 0, -6].map(y => R(0, y, 13, 2.6)), fill: red }); }
     // 左肩与五格色板厚盾
-    box(r, [-60, 60, 0], [30, 26, 32], 'steel', { top: [.66, .7] });
-    const sh = S.g(r, [-74, 40, 4]);
-    box(sh, [6, -2, -8], [12, 30, 12], 'dark');
+    box(r, [-61.7, 60, -8.5], [27, 26, 27], 'steel', { top: [.66, .7] });
+    const sh = S.g(r, [-74, 40, 5]);
+    box(sh, [6, -5.1, -6.1], [12, 23.8, 12], 'dark');
     S.prism(sh, [[-27, 14], [-12, 28], [5, 26], [9, 4], [7, -46], [-8, -78], [-24, -78], [-33, -50], [-32, -6]], 'z', 0, 18, 'steel').decal('back', { polys: [-1, 0, 1, 2, 3].map(i => R(2, 24 - i * 13, 11, 10)), fill: '#4f5563', stroke: '#0b0d11' });
     S.hull(sh, [[-31, 0, 18.1], [-27, 13, 18.1], [-12, 27, 18.1], [4, 25, 18.1], [-24, 6, 24], [-12, 20, 24], [1, 19, 24], [-22, 0, 24]], 'light');
     const plate = S.prism(sh, [[-20, -1], [-18, 6], [2, 14], [1, -44], [-12, -60], [-22, -50], [-23, 0]], 'z', 18.2, 23, 'dark');
@@ -358,16 +404,19 @@ SGVI.MECHS['01'] = {
     // 右臂：裸露液压骨骼 + 三指校准爪
     const arm = S.g(r, [60, 58, 2]);
     S.cyl(arm, [0, 0, 0], 'z', 12, 24, 10, 'steel').decal('front', { polys: [S.C(0, 0, 6)], fill: '#9fb0c7' });
-    S.seg(arm, [1, -8, 3], [9, -40, 6], 3.6, 6, 'brass'); S.seg(arm, [8, -6, -4], [16, -38, 2], 2.8, 6, 'light');
+    S.seg(arm, [2, -12, 3.4], [10.6, -34, 5.6], 3.6, 6, 'brass'); S.seg(arm, [9.4, -11, -3], [15.3, -33.6, 1.2], 2.8, 6, 'light');
     const fore = S.g(arm, [13, -43, 5]);
     S.cyl(fore, [0, 0, 0], 'z', 8.5, 17, 8, 'steel').decal('front', { polys: [S.C(0, 0, 4)], fill: '#9fb0c7' });
-    S.seg(fore, [2, -6, 2], [9, -34, 12], 3.6, 6, 'brass'); S.seg(fore, [-4, -6, 0], [4, -32, 8], 2.2, 5, 'dark'); box(fore, [9, -38, 13], [15, 9, 14], 'steel');
+    S.seg(fore, [2.9, -9.8, 3.3], [9, -34, 12], 3.6, 6, 'brass'); S.seg(fore, [-3, -9.6, 1.1], [4, -32, 8], 2.2, 5, 'dark'); box(fore, [9, -38, 13], [15, 9, 14], 'steel');
     const claw = [[-1, -10], [.15, 14], [1, -10]].map(([x, z], i) => { const f = S.g(fore, [9 + x * 6, -43, 13 + (i === 1 ? 5 : -1)]); S.seg(f, [0, 0, 0], [x * 9, -11, z * .3], 2.6, 5, 'light'); S.seg(f, [x * 9, -11, z * .3], [x * 6, -25, z * .5], 2, 5, 'steel'); return f; });
     // 八向罗盘弧轨
-    for (const x of [-20, 20]) S.seg(r, [x, 66, -22], [x * 1.1, 98, -33], 3, 4, 'dark');
+    for (const x of [-20, 20]) S.seg(r, [x, 66, -22], [x * 1.1, 98, -25], 3, 4, 'dark');
     const ring = S.g(r, [0, 14, -36]), at = (rad, deg, z) => { const [x, y] = V.polar(rad, deg); return [x, y, z]; };
-    for (let i = 0; i < 12; i++) { const a = -34 + i * 14.4, b = a + 14.4, q = []; for (const z of [-4, 4]) for (const [ra, d] of [[86, a], [98, a], [98, b], [86, b]]) q.push(at(ra, d, z)); S.hull(ring, q, 'steel'); const m = (a + b) / 2, t = []; for (const z of [-3, 3]) for (const [ra, d] of [[98.2, m - 2.6], [104, m - 2.2], [104, m + 2.2], [98.2, m + 2.6]]) t.push(at(ra, d, z)); S.hull(ring, t, 'light'); }
-    const slides = [122, 45, -22].map((d, i) => { const n = S.g(ring, [0, 0, 0], [0, 0, d]); const b = box(n, [93, 0, 0], [20, 24, 15], 'dark'); return ['front', 'back'].map(f => b.decal(f, { polys: [R(0, -5, 9, 7), R(0, 5, 9, 7)], fill: red })); });
+    // 弧轨在滑块中心分段，每段两端都收在滑块里；齿避开滑块
+    const arc = (from, to, n) => Array.from({ length: n }, (_, i) => [from + (to - from) * i / n, from + (to - from) * (i + 1) / n]);
+    for (const [a, b] of [...arc(-32, 45, 5), ...arc(45, 112, 5), ...arc(112, 138.8, 2)]) { const q = []; for (const z of [-4, 4]) for (const [ra, d] of [[86, a], [98, a], [98, b], [86, b]]) q.push(at(ra, d, z)); S.hull(ring, q, 'steel'); }
+    for (const m of [-21, -7.25, 6.5, 20.25, 34, 56, 71, 86, 101, 123.5, 135]) { const t = []; for (const z of [-3, 3]) for (const [ra, d] of [[98.2, m - 2.6], [104, m - 2.2], [104, m + 2.2], [98.2, m + 2.6]]) t.push(at(ra, d, z)); S.hull(ring, t, 'light'); }
+    const slides = [122, 45, -22].map((d, i) => { const n = S.g(ring, [0, 0, 0], [0, 0, d], true); const b = box(n, [93, 0, 0], [20, 24, 15], 'dark'); return ['front', 'back'].map(f => b.decal(f, { polys: [R(0, -5, 9, 7), R(0, 5, 9, 7)], fill: red })); });
     // 地面八向刻度
     S.under(V.ngon(8, 118, 22.5).map(([x, z]) => [x, -112, z]), '#6b7a91', .8, .25, true);
     const ticks = Array.from({ length: 8 }, (_, i) => { const [a, b] = V.polar(104, 90 - i * 45), [c, d] = V.polar(116, 90 - i * 45); return S.under([[a, -112, b], [c, -112, d]], red, 2.4, .25); });
@@ -375,7 +424,7 @@ SGVI.MECHS['01'] = {
       const on = a >= 0, step = on ? T.clamp((a - .5) / .56, 0, 8) : 0, k = Math.min(8, Math.floor(step) + T.snap(T.clamp((step % 1) / .62)));
       ring.rot[2] = -45 * (step >= 8 ? 8 : k);
       const guard = on ? T.hold(a, 0, .5, 5.6, 6.6) : 0;
-      sh.at[2] = 4 + 12 * guard; sh.at[0] = -74 + 8 * guard; sh.rot[1] = 14 * guard;
+      sh.at[2] = 5 + 12 * guard; sh.at[0] = -74 + 8 * guard; sh.rot[1] = 14 * guard;
       arm.rot[0] = -20 * guard; fore.rot[0] = -26 * guard + Math.sin(t * 1.1) * 1; claw.forEach((f, i) => { f.rot[2] = [-1, 0, 1][i] * (14 * guard * (on ? 1 - .8 * T.pulse(a - .5, .56, .7) : 0)); });
       head.rot[1] = on ? 0 : 12 * (T.hold(t % 11.2, 4.2, 4.8, 6.6, 7) - T.hold(t % 11.2, 8.4, 9, 10.2, 10.6));
       const blink = !on && t % 5.6 > 5.45; eye.on = !blink; eye.mat = on ? 'glow' : 'sig';
