@@ -12,6 +12,7 @@
 .post-changed {color:var(--accent-ink);font-weight:600}
 /* Beats `.inline input`, which would stretch the name field across the toolbar. */
 .post-toolbar .inline input.post-name {width:11rem;flex:none}
+.post-preset-hint {margin:-4px 0 0}
 .post-issue {padding:6px 10px}
 .post-body {display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:14px;min-height:0}
 .post-preview {display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0}
@@ -28,6 +29,14 @@
 .post-count {margin-left:4px;font:.7rem var(--font-mono);color:var(--muted-ink)}
 .post-section {display:flex;flex-direction:column;gap:9px;overflow:auto;min-height:0;padding:8px 2px 8px 0;scrollbar-width:thin}
 .post-section h4 {font-size:.82rem;font-weight:650;margin:6px 0 0}
+.post-section > h4:first-child {margin-top:0}
+.post-section .toggle {align-items:flex-start}
+.post-section .toggle span {display:flex;flex-direction:column;gap:2px;line-height:1.35}
+.post-section .toggle small {color:var(--muted-ink);font-weight:400}
+.post-field {display:flex;flex-direction:column;gap:3px;font-size:.82rem}
+.post-field > span {font-weight:550}
+.post-field [data-slot=native-select-wrapper] {width:100%}
+.post-sub {display:flex;flex-direction:column;gap:8px;padding-left:12px;border-left:2px solid var(--border)}
 .post-swatches {display:grid;grid-template-columns:repeat(auto-fill,minmax(30px,1fr));gap:4px}
 .post-swatch {position:relative;height:30px;border-radius:5px;border:1px solid var(--border);display:grid;place-items:center;color:#fff;
   filter:drop-shadow(0 0 1px #0008)}

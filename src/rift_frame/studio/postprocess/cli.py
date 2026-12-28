@@ -44,19 +44,22 @@ def run(frames, output, profile=None, samples=None, originals=None, crop=None):
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         raise ValueError("The output folder must be empty")
     box = _crop(crop) if crop is not None else None
-    value = pp.read_profile(profile) if profile else pp.auto_profile()
+    if profile is None:
+        value = pp.auto_profile()
+    elif str(profile) in pp.BUILTIN_IDS and not Path(profile).is_file():
+        value = pp.builtin_profile(str(profile))
+    else:
+        value = pp.read_profile(profile)
     sprites = [_rgba(f) for f in frames]
-    sources = [_rgba(o) for o in originals] if originals else [None] * len(frames)
-    for source in sources:
-        if source is not None and (box[2] > source.shape[1] or box[3] > source.shape[0]):
-            raise ValueError("The crop box must lie inside every original frame")
+    sources = [_rgba(o) for o in originals] if originals else None
+    if sources is not None:
+        for source in sources:
+            if box[2] > source.shape[1] or box[3] > source.shape[0]:
+                raise ValueError("The crop box must lie inside every original frame")
     state = pp.extract([_rgba(s) for s in samples] if samples else sprites, value, sprites=sprites)
     mapper = pp.Mapper(value, state)
-    mapped, protected = [], 0
-    for sprite, source in zip(sprites, sources):
-        frame, changed = mapper.apply(sprite, source, box)
-        mapped.append(frame)
-        protected += int(changed.sum())
+    mapped, masks = mapper.apply_sequence(sprites, sources=sources, crop=box)
+    protected = sum(int(changed.sum()) for changed in masks)
     colors = mapper.used
     output.mkdir(parents=True, exist_ok=True)
     for path, frame in zip(frames, mapped):
@@ -74,7 +77,7 @@ def add_parser(sub):
                        epilog="Example:\n  rift-frame postprocess a.png b.png --output ./mapped")
     q.add_argument("frames", nargs="+", type=Path)
     q.add_argument("--output", required=True, type=Path)
-    q.add_argument("--profile", type=Path, help="Profile JSON exported from Studio, or an export's postprocess-profile.json (default: auto)")
+    q.add_argument("--profile", help="Built-in preset (auto, crisp-pixel, edge-pixel, clean-key) or a profile JSON file (default: auto)")
     q.add_argument("--samples", nargs="+", type=Path, help="PNG frames to take the palette from (default: the frames)")
     q.add_argument("--originals", nargs="+", type=Path, help="Original-resolution frames, one per frame, for accent protection")
     q.add_argument("--crop", help="Square X0,Y0,X1,Y1 box of the originals the sprites were sampled from")

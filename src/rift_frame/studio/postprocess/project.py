@@ -36,6 +36,7 @@ _writes = threading.Lock()  # settings writes compare and set under this lock
 _palettes = {}
 _mappers = {}
 _building = {}  # basis -> lock, so parallel reads of one project extract its palette once
+_building_variants = {}  # (root, digest, render_id, size) -> [lock, waiters] for sequence-cached variants
 _previews = {}  # project root -> newest preview generation
 
 
@@ -56,7 +57,10 @@ def settings(p):
     value = p.get("postprocess")
     if not isinstance(value, dict):
         return defaults()
-    return {**defaults(), **value}
+    out = {**defaults(), **value}
+    if isinstance(out.get("profile"), dict):
+        out["profile"] = pp.normalize(out["profile"])
+    return out
 
 
 def clean(p, value):
@@ -254,33 +258,69 @@ def state(p, value=None):
 # ---------------------------------------------------------------- source frames
 
 def apply_rows(p, render, rows, m, *, inputs=None, cache=None, stop=None):
-    """Post-process sprite frame rows; returns (frames, changed masks). `cache` keeps the source index maps
-    between calls (export reuses them for every size); `stop()` true ends early with Superseded."""
+    """Post-process sprite frame rows via `Mapper.apply_sequence`; returns (frames, changed masks). `cache` keeps
+    source arrays/index maps between calls (export reuses them for every size); `stop()` true ends early with
+    Superseded."""
     if inputs is None:
         inputs = pixels.original_inputs(p, render)
-    out, masks = [], []
     keep = cache is not None
     cache = {} if cache is None else cache
-    for i, row in enumerate(rows):
+    frames = []
+    for row in rows:
         if stop and stop():
             raise Superseded("A newer preview replaced this one")
-        frame = read_rgba(p, row["path"])
         if row.get("sha256") and hashlib.sha256(core.contained(p.root, row["path"]).read_bytes()).hexdigest() != row["sha256"]:
             raise ValueError("Export frame was modified")
-        sidx = None
-        if inputs and m.protects():
+        frames.append(read_rgba(p, row["path"]))
+    mode = m.mapping["sample_mode"]
+    despill = m.mapping["despill"] != "off"
+    temporal = bool(m.mapping["temporal_lock"] and len(rows) >= 2)
+    need_raw = bool(inputs) and (mode == "edge_snapped" or temporal or (despill and (mode == "mode_vote" or m.protects())))
+    need_sidx = bool(inputs) and (m.protects() or mode == "mode_vote") and not need_raw
+    sources, sidxs = None, None
+    crop = inputs["crop"] if inputs else None
+    if need_raw:
+        sources = []
+        sidxs = [] if (not despill and (mode == "mode_vote" or m.protects())) else None
+        for i, row in enumerate(rows):
+            if stop and stop():
+                raise Superseded("A newer preview replaced this one")
             index = row.get("source_index", i)
             if 0 <= index < len(inputs["paths"]):
-                if index not in cache:
-                    if not keep:
-                        cache.clear()  # frames come in order; one source frame is enough
+                skey = ("src", index)
+                if keep and skey in cache:
+                    source = cache[skey]
+                else:
                     source = np.asarray(pixels.read_png(inputs["paths"][index]).convert("RGBA"))
-                    cache[index] = m.source_index(source, inputs["crop"])
-                sidx = cache[index]
-        result, changed = m.apply(frame, sidx=sidx)
-        out.append(result)
-        masks.append(changed)
-    return out, masks
+                    if keep:
+                        cache[skey] = source
+                sources.append(source)
+                if sidxs is not None:
+                    ikey = ("sidx", index)
+                    if ikey not in cache:
+                        cache[ikey] = m.source_index(source, crop)
+                    sidxs.append(cache[ikey])
+            else:
+                sources.append(None)
+                if sidxs is not None:
+                    sidxs.append(None)
+    elif need_sidx:
+        sidxs = []
+        for i, row in enumerate(rows):
+            if stop and stop():
+                raise Superseded("A newer preview replaced this one")
+            index = row.get("source_index", i)
+            if 0 <= index < len(inputs["paths"]):
+                ikey = ("sidx", index)
+                if ikey not in cache:
+                    source = np.asarray(pixels.read_png(inputs["paths"][index]).convert("RGBA"))
+                    cache[ikey] = m.source_index(source, crop)
+                sidxs.append(cache[ikey])
+            else:
+                sidxs.append(None)
+    if stop and stop():
+        raise Superseded("A newer preview replaced this one")
+    return m.apply_sequence(frames, sources=sources, crop=crop, sidxs=sidxs)
 
 
 # ---------------------------------------------------------------- canvas frames
@@ -300,27 +340,83 @@ def _render_for(p, path):
     raise NotAFrame("Only finished sprite frames can be post-processed")
 
 
+def _write_cache_frame(target, frame):
+    for attempt in range(2):
+        tmp = None
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as stream:
+                tmp = stream.name
+                Image.fromarray(frame, "RGBA").save(stream, format="PNG")
+            os.replace(tmp, target)
+            tmp = None
+            break
+        except FileNotFoundError:  # a settings change pruned the folder mid-write; the next request rebuilds it
+            if attempt:
+                raise
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+
+def _active_digest(p):
+    cur = settings(p)
+    if not cur["enabled"] or not cur["palette"]:
+        return None
+    return mapper(cur, cur["palette"]).digest
+
+
 def cached_frame(p, path):
     """Path of the post-processed copy of one finished sprite frame (built on first use)."""
-    value = ready(p)  # raises when the palette cannot be resolved; `Tool.frame` then shows the finished frame
-    if not value["enabled"]:
-        return p.asset_path(path)
-    render, variant, row = _render_for(p, path)
-    m = mapper(value, value["palette"])
-    target = p.root / "post-cache" / m.digest / render["id"] / str(variant["size"]) / Path(path).name
-    if not target.is_file():
-        [frame], _ = apply_rows(p, render, [row], m)
-        for attempt in range(2):
+    for _ in range(3):
+        value = ready(p)  # raises when the palette cannot be resolved; `Tool.frame` then shows the finished frame
+        if not value["enabled"]:
+            return p.asset_path(path)
+        render, variant, row = _render_for(p, path)
+        m = mapper(value, value["palette"])
+        folder = p.root / "post-cache" / m.digest / render["id"] / str(variant["size"])
+        target = folder / Path(path).name
+        if target.is_file():
+            return str(target)
+        stale = False
+        if m.mapping["temporal_lock"] or m.mapping["sample_mode"] == "edge_snapped" or m.mapping["despill"] == "auto":
+            vkey = (str(p.root), m.digest, render["id"], variant["size"])
+            with _lock:
+                entry = _building_variants.get(vkey)
+                if entry is None:
+                    entry = [threading.Lock(), 0]
+                    _building_variants[vkey] = entry
+                entry[1] += 1
+                gate = entry[0]
             try:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".tmp", delete=False) as stream:
-                    Image.fromarray(frame, "RGBA").save(stream, format="PNG")
-                os.replace(stream.name, target)
-                break
-            except FileNotFoundError:  # a settings change pruned the folder mid-write; the next request rebuilds it
-                if attempt:
-                    raise
-    return str(target)
+                with gate:
+                    if not target.is_file():
+                        vrows = variant["frames"]
+                        frames, _ = apply_rows(p, render, vrows, m)
+                        with _writes:
+                            if _active_digest(p) == m.digest:
+                                for vrow, frame in zip(vrows, frames):
+                                    _write_cache_frame(folder / Path(vrow["path"]).name, frame)
+                            else:
+                                stale = True
+            finally:
+                with _lock:
+                    entry[1] -= 1
+                    if entry[1] == 0:
+                        _building_variants.pop(vkey, None)
+        else:
+            [frame], _ = apply_rows(p, render, [row], m)
+            with _writes:
+                if _active_digest(p) == m.digest:
+                    _write_cache_frame(target, frame)
+                else:
+                    stale = True
+        if not stale:
+            return str(target)
+    return str(target) if target.is_file() else p.asset_path(path)
 
 
 def prune_cache(p, keep):
@@ -541,7 +637,7 @@ class Profiles:
         self.root = Path(home) / "postprocess-profiles"
 
     def list(self):
-        rows = [{"id": "auto", "name": "auto", "builtin": True, "profile": pp.auto_profile()}]
+        rows = [{"id": pid, "name": pid, "builtin": True, "profile": pp.builtin_profile(pid)} for pid in pp.BUILTIN_IDS]
         if self.root.is_dir():
             for path in sorted(self.root.glob("u-*.json")):
                 if PROFILE_ID.fullmatch(path.stem):
@@ -558,7 +654,7 @@ class Profiles:
 
     def save(self, profile, id=None):
         profile = pp.normalize(profile)
-        if id in (None, "auto"):
+        if id in (None, *pp.BUILTIN_IDS):
             id = "u-" + uuid.uuid4().hex[:16]
         elif not isinstance(id, str) or not PROFILE_ID.fullmatch(id):
             raise ValueError("Unknown post-processing profile")

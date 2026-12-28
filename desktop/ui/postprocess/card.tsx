@@ -8,7 +8,7 @@ import {postId, renderOrder} from '../canvas-model';
 import {useI18n, type Issue} from '../i18n';
 import {asset, type Invoke, type Project} from '../types';
 import {describe} from './controls';
-import {PostprocessDialog} from './dialog';
+import {PostprocessDialog, presetLabel} from './dialog';
 import {frameAsset} from './frames';
 import type {PostSettings} from './types';
 import './postprocess.css';
@@ -48,7 +48,7 @@ export function PostprocessCard({project, run, busy, locate, finishing}:{project
     {issue && <p className="card-issue" role="alert">{describe(t, issue)}</p>}
     {enabled && value?.output && <div className="post-card-palette" data-testid="post-card-palette">
       <small>{t('post.cardPalette', {count:value.output.length,
-        profile:value.profile_id === 'auto' ? t('post.autoProfile') : value.profile.name})}</small>
+        profile:presetLabel(t, value.profile_id, value.profile.name)})}</small>
       <div>{value.output.map(c => <i key={c} className="post-chip" style={{background:c}} title={c}/>)}</div>
     </div>}
     {enabled && frame && <div className="post-card-compare">

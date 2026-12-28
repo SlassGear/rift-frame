@@ -9,20 +9,41 @@ import {Label} from '@/components/ui/label';
 import {NativeSelect} from '@/components/ui/native-select';
 import {renderTitle} from '../history';
 import {PreviewBackgroundSwitch} from '../preview-background';
-import {useI18n, type Issue, type MessageKey} from '../i18n';
+import {useI18n, type Issue, type MessageKey, type Translator} from '../i18n';
 import {asset, seconds, type Invoke, type Project} from '../types';
 import {deltaE, oklab, percent} from './colour';
 import {ColourInput, describe, RuleRow, Slider, SwatchActions} from './controls';
 import {MappingTab} from './mapping';
-import {extractKeys, type ColourRow, type ColourTable, type ExtractKey, type PaletteState, type PostColor, type PostMapping,
-  type PostProfile, type PostRule, type PostSettings, type PreviewResult, type ProfileRow} from './types';
+import {extractKeys, type ColourRow, type ColourTable, type DespillMode, type ExtractKey, type PaletteState, type PostColor, type PostMapping,
+  type PostProfile, type PostRule, type PostSettings, type PreviewResult, type ProfileRow, type SampleMode} from './types';
 import './postprocess.css';
 
 type View = 'post'|'original'|'split'|'diff';
 type Tab = 'palette'|'mapping'|'rules'|'advanced';
 
 const counts = ['auto', 8, 12, 16, 20, 24, 32, 48, 64] as const;
-const mappingControls:{key:Exclude<keyof PostMapping,'accent_protect'|'despeckle'|'merge_threshold'>; min:number; max:number; step:number}[] = [
+const sampleModes:SampleMode[] = ['sprite', 'mode_vote', 'edge_snapped'];
+const despillModes:DespillMode[] = ['off', 'auto', 'green', 'magenta'];
+const builtinPresetKeys:Record<string, MessageKey> = {
+  auto:'post.preset.auto',
+  'crisp-pixel':'post.preset.crisp-pixel',
+  'edge-pixel':'post.preset.edge-pixel',
+  'clean-key':'post.preset.clean-key',
+};
+const builtinPresetHelpKeys:Record<string, MessageKey> = {
+  auto:'post.presetHelp.auto',
+  'crisp-pixel':'post.presetHelp.crisp-pixel',
+  'edge-pixel':'post.presetHelp.edge-pixel',
+  'clean-key':'post.presetHelp.clean-key',
+};
+
+export function presetLabel(t:Translator, id:string|null|undefined, fallback:string) {
+  const key = id ? builtinPresetKeys[id] : undefined;
+  return key ? t(key) : fallback;
+}
+
+type MappingSliderKey = 'lightness_weight'|'accent_radius'|'accent_cover'|'protect_share'|'outline_lightness';
+const mappingControls:{key:MappingSliderKey; min:number; max:number; step:number}[] = [
   {key:'lightness_weight', min:0.5, max:3, step:0.1},
   {key:'accent_radius', min:2, max:30, step:0.5},
   {key:'accent_cover', min:0.1, max:0.9, step:0.01},
@@ -46,6 +67,17 @@ function useDebounced<T>(value:T, ms:number) {
   const [current, setCurrent] = useState(value);
   useEffect(() => {const timer = setTimeout(() => setCurrent(value), ms); return () => clearTimeout(timer);}, [value, ms]);
   return current;
+}
+
+function deepEqual(a:unknown, b:unknown):boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => deepEqual(v, b[i]));
+  const ao = a as Record<string, unknown>, bo = b as Record<string, unknown>;
+  const aKeys = Object.keys(ao).filter(k => ao[k] !== undefined);
+  const bKeys = Object.keys(bo).filter(k => bo[k] !== undefined);
+  return aKeys.length === bKeys.length && aKeys.every(k => Object.prototype.hasOwnProperty.call(bo, k) && deepEqual(ao[k], bo[k]));
 }
 
 /** The palette the dialog edits as a fixed list: what the user sees becomes the fixed palette. */
@@ -175,7 +207,7 @@ export function PostprocessDialog({project, run, close, toFinishing, applied}:{p
   };
   const remapped = new Set(profile.rules.filter(r => r.enabled && isRemap(r)).map(r => r.from));
   const row = profiles.find(p => p.id === value.profile_id);
-  const changed = !!row && JSON.stringify(row.profile) !== JSON.stringify(profile);
+  const changed = !!row && !deepEqual(row.profile, profile);
 
   // ---------------------------------------------------------------- palette editing
   const lockedColours = profile.palette.colors;
@@ -269,8 +301,8 @@ export function PostprocessDialog({project, run, close, toFinishing, applied}:{p
     try {
       const result = await call<{profiles:ProfileRow[]}>('post.profile.delete', {id:row.id});
       setProfiles(result.profiles);
-      const auto = result.profiles.find(p => p.builtin);
-      if (auto) setValue({...value, profile:auto.profile, profile_id:auto.id});
+      const fallback = result.profiles.find(p => p.id === 'auto') ?? result.profiles.find(p => p.builtin);
+      if (fallback) setValue({...value, profile:fallback.profile, profile_id:fallback.id});
     } catch (error) {setIssue(error as Issue);}
   };
   // Saved through the app so its state refreshes; a failure stays in this dialog instead of the page behind it.
@@ -301,6 +333,15 @@ export function PostprocessDialog({project, run, close, toFinishing, applied}:{p
   };
   const label = (key:string) => t(`post.param.${key}` as MessageKey);
   const help = (key:string) => t(`post.help.${key}` as MessageKey);
+  const sampleMode:SampleMode = profile.mapping.sample_mode ?? 'sprite';
+  const edgeSnapWarp = profile.mapping.edge_snap_warp ?? true;
+  const despill:DespillMode = profile.mapping.despill ?? 'off';
+  const despillMaxPx = profile.mapping.despill_max_px ?? 12;
+  const temporalLock = profile.mapping.temporal_lock ?? false;
+  const temporalMotionMax = profile.mapping.temporal_motion_max ?? 3.5;
+  const temporalTvMax = profile.mapping.temporal_tv_max ?? 0.6;
+  const temporalHysteresis = profile.mapping.temporal_hysteresis ?? true;
+  const presetHelpKey = row?.builtin ? builtinPresetHelpKeys[row.id] : undefined;
 
   return <DialogContent className="post-dialog" data-testid="postprocess-dialog">
     <DialogHeader>
@@ -311,9 +352,9 @@ export function PostprocessDialog({project, run, close, toFinishing, applied}:{p
       <Label className="toggle post-enable"><Checkbox checked={value.enabled} data-testid="post-enabled"
         onCheckedChange={on => setValue({...value, enabled:on === true})}/><span>{t('post.enable')}<small>{t('post.enableHelp')}</small></span></Label>
       <div className="inline">
-        <NativeSelect size="sm" aria-label={t('post.profile')} value={value.profile_id ?? ''} onChange={e => loadProfile(e.target.value)}>
+        <NativeSelect size="sm" aria-label={t('post.profile')} data-testid="post-profile" value={value.profile_id ?? ''} onChange={e => loadProfile(e.target.value)}>
           {!row && <option value="">{t('post.unsavedProfile')}</option>}
-          {profiles.map(p => <option key={p.id} value={p.id}>{p.builtin ? t('post.autoProfile') : p.name}</option>)}
+          {profiles.map(p => <option key={p.id} value={p.id}>{presetLabel(t, p.id, p.name)}</option>)}
         </NativeSelect>
         {changed && <small className="post-changed">{t('post.profileChanged')}</small>}
         {row && !row.builtin && changed && <Button size="sm" variant="outline" onClick={() => void saveProfile()}><SaveIcon/>{t('post.saveProfile')}</Button>}
@@ -332,6 +373,7 @@ export function PostprocessDialog({project, run, close, toFinishing, applied}:{p
           onClick={() => void deleteProfile()}><Trash2Icon/></Button>}
       </div>
     </div>
+    {presetHelpKey && <p className="field-hint post-preset-hint" data-testid="post-preset-hint">{t(presetHelpKey)}</p>}
     {issue && <Alert variant="destructive" className="post-issue" data-testid="post-issue"><AlertTitle>{describe(t, issue)}</AlertTitle></Alert>}
     {!issue && !preview && resolved.issue && <Alert variant="destructive" className="post-issue">
       <AlertTitle>{t('post.paletteFailed', {detail:resolved.issue})}</AlertTitle></Alert>}
@@ -378,7 +420,7 @@ export function PostprocessDialog({project, run, close, toFinishing, applied}:{p
           </div>
           <p className="post-status" role="status" data-testid="post-status">
             {loading ? t('post.working') : preview ? t('post.summary', {colors:preview.output.length, changed:current?.changed ?? 0}) : ''}
-            {preview && !preview.protected && <> · {t('post.noProtection')}</>}
+            {preview && !preview.protected && <> · {t(sampleMode !== 'sprite' ? 'post.noOriginalsFallback' : 'post.noProtection')}</>}
           </p>
         </>}
       </section>
@@ -467,6 +509,45 @@ export function PostprocessDialog({project, run, close, toFinishing, applied}:{p
           </div>
         </div>}
         {tab === 'advanced' && <div className="post-section">
+          <h4>{t('post.methodSection')}</h4>
+          <label className="post-field">
+            <span>{label('sample_mode')}</span>
+            <NativeSelect size="sm" aria-label={label('sample_mode')} data-testid="post-sample-mode" value={sampleMode}
+              onChange={e => editMapping({sample_mode:e.target.value as SampleMode})}>
+              {sampleModes.map(mode => <option key={mode} value={mode}>{t(`post.sampleMode.${mode}` as MessageKey)}</option>)}
+            </NativeSelect>
+            <small className="field-hint">{help('sample_mode')}</small>
+          </label>
+          {sampleMode === 'edge_snapped' && <div className="post-sub">
+            <Label className="toggle"><Checkbox checked={edgeSnapWarp} data-testid="post-edge-snap-warp"
+              onCheckedChange={v => editMapping({edge_snap_warp:v === true})}/>
+              <span>{label('edge_snap_warp')}<small>{help('edge_snap_warp')}</small></span></Label>
+          </div>}
+          <label className="post-field">
+            <span>{label('despill')}</span>
+            <NativeSelect size="sm" aria-label={label('despill')} data-testid="post-despill" value={despill}
+              onChange={e => editMapping({despill:e.target.value as DespillMode})}>
+              {despillModes.map(mode => <option key={mode} value={mode}>{t(`post.despill.${mode}` as MessageKey)}</option>)}
+            </NativeSelect>
+            <small className="field-hint">{help('despill')}</small>
+          </label>
+          {despill !== 'off' && <div className="post-sub">
+            <Slider label={label('despill_max_px')} help={help('despill_max_px')} min={1} max={64} step={1}
+              value={despillMaxPx} onChange={v => editMapping({despill_max_px:v})} testId="post-despill-max-px"/>
+          </div>}
+          <Label className="toggle"><Checkbox checked={temporalLock} data-testid="post-temporal-lock"
+            onCheckedChange={v => editMapping({temporal_lock:v === true})}/>
+            <span>{label('temporal_lock')}<small>{help('temporal_lock')}</small></span></Label>
+          {temporalLock && <div className="post-sub">
+            <Slider label={label('temporal_motion_max')} help={help('temporal_motion_max')} min={0.5} max={15} step={0.5}
+              value={temporalMotionMax} onChange={v => editMapping({temporal_motion_max:v})} testId="post-temporal-motion-max"/>
+            <Slider label={label('temporal_tv_max')} help={help('temporal_tv_max')} min={0.1} max={0.9} step={0.05}
+              value={temporalTvMax} onChange={v => editMapping({temporal_tv_max:v})} testId="post-temporal-tv-max"/>
+            <Label className="toggle"><Checkbox checked={temporalHysteresis} data-testid="post-temporal-hysteresis"
+              onCheckedChange={v => editMapping({temporal_hysteresis:v === true})}/>
+              <span>{label('temporal_hysteresis')}<small>{help('temporal_hysteresis')}</small></span></Label>
+          </div>}
+          <h4>{t('post.mappingSection')}</h4>
           <Label className="toggle"><Checkbox checked={profile.mapping.accent_protect} onCheckedChange={v => editMapping({accent_protect:v === true})}/>
             <span>{label('accent_protect')}<small>{help('accent_protect')}</small></span></Label>
           {mappingControls.map(c => <Slider key={c.key} label={label(c.key)} help={help(c.key)} min={c.min} max={c.max} step={c.step} value={profile.mapping[c.key]}
@@ -476,10 +557,11 @@ export function PostprocessDialog({project, run, close, toFinishing, applied}:{p
           <h4>{t('post.detection')}</h4>
           {extractKeys.map(key => <Slider key={key} label={label(key)} help={help(key)} {...extractControls[key]}
             value={profile.palette.extract[key]} onChange={v => editPalette({extract:{...profile.palette.extract, [key]:v}})}/>)}
-          <Button size="sm" variant="outline" onClick={() => {
-            const auto = profiles.find(p => p.builtin)?.profile;
-            if (auto) edit({...profile, mapping:{...auto.mapping, merge_threshold:profile.mapping.merge_threshold},
-              palette:{...profile.palette, extract:auto.palette.extract}});
+          <Button size="sm" variant="outline" data-testid="post-reset-advanced" onClick={() => {
+            const base = row?.builtin ? row.profile
+              : (profiles.find(p => p.id === 'auto') ?? profiles.find(p => p.builtin))?.profile;
+            if (base) edit({...profile, mapping:{...base.mapping, merge_threshold:profile.mapping.merge_threshold},
+              palette:{...profile.palette, extract:base.palette.extract}});
           }}><RotateCcwIcon/>{t('post.resetAdvanced')}</Button>
         </div>}
       </section>
