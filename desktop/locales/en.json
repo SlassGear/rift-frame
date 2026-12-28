@@ -1359,5 +1359,21 @@
   "library.noFilters": "The online list has no filters yet. Refresh it while online.",
   "picker.share": "Rift Frame share package (ZIP)",
   "library.exportTitle": "Export share package",
-  "library.caseName": "Name"
+  "library.caseName": "Name",
+  "library.newAction": "Create",
+  "library.presetTrigger": "Motion preset: {mode}",
+  "library.presetShort.recommended": "Recommended",
+  "library.presetShort.basic": "Basic",
+  "library.presetShort.original": "Original",
+  "library.presetHint.recommended": "New projects start with walk, run and breathing idle; case templates keep the author’s own motions.",
+  "library.presetHint.basic": "Every new project starts with the standard walk, run and breathing idle motions.",
+  "library.presetHint.original": "Minimal setup: blank projects start with one walk motion; case templates keep their exact original setup.",
+  "library.filters": "Filters",
+  "library.resetFilters": "Reset",
+  "library.detailsFor": "Details and license for {name}",
+  "library.downloadExampleShort": "Download example · {size}",
+  "library.sourceDefault": "Slassgear",
+  "library.revTag": "r{revision}",
+  "library.detailsCredit": "Credit & terms",
+  "library.detailsVersion": "Version & size"
 }

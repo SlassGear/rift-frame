@@ -1359,5 +1359,21 @@
   "library.noFilters": "在线目录还没有分类，联网后刷新一次。",
   "picker.share": "Rift Frame 分享包（ZIP）",
   "library.exportTitle": "导出分享包",
-  "library.caseName": "名称"
+  "library.caseName": "名称",
+  "library.newAction": "立即新建",
+  "library.presetTrigger": "动作预设：{mode}",
+  "library.presetShort.recommended": "推荐",
+  "library.presetShort.basic": "基础",
+  "library.presetShort.original": "原配置",
+  "library.presetHint.recommended": "新建空白项目默认带上行走、跑步与呼吸待机；套用案例模板时保留作者原动作配置。",
+  "library.presetHint.basic": "无论新建或套用案例，都统一使用行走、跑步与呼吸待机基础动作组。",
+  "library.presetHint.original": "精简配置：空白项目仅保留单段行走动作由你自行添加；案例模板保持原样。",
+  "library.filters": "筛选",
+  "library.resetFilters": "重置",
+  "library.detailsFor": "{name}的详情与许可说明",
+  "library.downloadExampleShort": "下载示例 · {size}",
+  "library.sourceDefault": "Slassgear",
+  "library.revTag": "r{revision}",
+  "library.detailsCredit": "署名与许可",
+  "library.detailsVersion": "版本与体积"
 }

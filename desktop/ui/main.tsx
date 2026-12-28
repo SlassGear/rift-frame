@@ -2,12 +2,12 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {BookmarkPlusIcon, ChevronDownIcon, FileArchiveIcon, FolderOpenIcon, PackageIcon, PlusIcon, SaveIcon, Settings2Icon, XIcon} from 'lucide-react';
 import {Alert, AlertDescription, AlertTitle} from '@/components/ui/alert';
-import {NativeSelect} from '@/components/ui/native-select';
 import {Button} from '@/components/ui/button';
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
 import {Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {BrandLockup} from './brand';
 import {AboutDialog} from './about-dialog';
+import {MaximizeButton, useMaximized} from './dialog-size';
 import {CartridgeLoading} from './cartridge-loading';
 import {canvasDraft} from './canvas-model';
 import {Language, translate, useI18n, type Issue, type Preferences} from './i18n';
@@ -17,7 +17,7 @@ import {H3Status, Settings} from './settings';
 import {formatBytes} from './setup-guide';
 import {Workbench} from './workbench';
 import {StartCards} from './onboarding';
-import {LibraryGallery, SaveCaseDialog, ShareDialog, type CaseActions} from './project-library';
+import {LibraryGallery, SaveCaseDialog, ShareDialog, type CaseActions, type TemplateChoice} from './project-library';
 import {preferredExportOptions} from './finishing';
 import {PreviewBackgroundProvider} from './preview-background';
 import {UpdateBanner, useUpdateCheck} from './update-notice';
@@ -40,6 +40,21 @@ function useDark(preference:Preferences['theme']) {
     else delete document.documentElement.dataset.theme;
   },[dark,preference]);
   return dark;
+}
+
+function NewProjectDialogContent(props:{state?:State;busy:boolean;template:TemplateChoice;onTemplateChange:(value:TemplateChoice)=>void;
+  issue?:Issue;refresh:()=>void;onOpen:(row:LibraryVersion,mode:'template'|'example')=>void;onNew:()=>void;cases:CaseActions}) {
+  const {t}=useI18n();
+  const [maximized,toggle]=useMaximized();
+  return <DialogContent className={maximized?'preset-dialog dialog-max':'preset-dialog'}
+    onEscapeKeyDown={event=>{const field=event.target;if(field instanceof HTMLInputElement&&field.type==='search'&&field.value)event.preventDefault();}}>
+    <MaximizeButton maximized={maximized} toggle={toggle}/>
+    <DialogHeader className="preset-dialog-header">
+      <DialogTitle>{t('shell.new')}</DialogTitle>
+      <DialogDescription>{t('welcome.simpleDescription')}</DialogDescription>
+    </DialogHeader>
+    <LibraryGallery {...props} inDialog/>
+  </DialogContent>;
 }
 
 function Desktop({initial}:{initial:Preferences}) {
@@ -284,17 +299,11 @@ function App({preferences,updatePreferences,preferenceError,dismissPreferenceErr
   const openH3Settings=()=>setSettingsSection('h3');
   const alert:Feedback|undefined=preferenceError?{error:true,issue:{key:'error.preferences'}}:
     settingsSection==='h3'&&notice?.scope==='setup'?undefined:notice;
-  const templateMode=<label className="project-template">{t('welcome.motionTemplate')}
-    <NativeSelect aria-label={t('welcome.motionTemplate')} value={template} onChange={e=>setTemplate(e.target.value as typeof template)}>
-      <option value="recommended">{t('welcome.recommendedMotions')}</option>
-      <option value="basic">{t('welcome.basicMotions')}</option>
-      <option value="original">{t('welcome.authoredMotions')}</option>
-    </NativeSelect>
-  </label>;
-  const gallery=<LibraryGallery state={state} busy={busy||libraryPending||closing} templateMode={templateMode}
-    issue={notice?.scope==='library'&&notice.error?notice.issue:undefined}
-    refresh={()=>void background('library.refresh',{force:true})} onOpen={(row,mode)=>void openLibrary(row,mode)}
-    onNew={()=>void pickProject('new')} blank={template==='original'} cases={cases}/>;
+  const galleryProps={state,busy:busy||libraryPending||closing,template,onTemplateChange:setTemplate,
+    issue:notice?.scope==='library'&&notice.error?notice.issue:undefined,
+    refresh:()=>void background('library.refresh',{force:true}),onOpen:(row:LibraryVersion,mode:'template'|'example')=>void openLibrary(row,mode),
+    onNew:()=>void pickProject('new'),cases};
+  const gallery=<LibraryGallery {...galleryProps}/>;
   const recent=state?.recent.map(path=><Button variant="ghost" key={path} title={path} onClick={()=>void changeProject('project.open',{path})}>
     <FolderOpenIcon/>{path.split(/[\\/]/).at(-1)}</Button>);
 
@@ -360,12 +369,13 @@ function App({preferences,updatePreferences,preferenceError,dismissPreferenceErr
       onGuides={count=>setNotice({error:false,issue:{key:'h3.guidesOmitted',values:{count}}})}/>}
     <Dialog open={!!projectDialog} onOpenChange={on=>{if(!on&&!libraryPending)setProjectDialog(undefined);}}>
       {/* Escape in a filled search box clears it (project-library.tsx); only then does it close the dialog. */}
-      {projectDialog&&<DialogContent className={projectDialog==='new'?'preset-dialog':'recent-dialog'}
-        onEscapeKeyDown={event=>{const field=event.target;if(field instanceof HTMLInputElement&&field.type==='search'&&field.value)event.preventDefault();}}>
-        <DialogHeader><DialogTitle>{t(projectDialog==='new'?'shell.new':'shell.open')}</DialogTitle>
-          <DialogDescription>{t(projectDialog==='new'?'welcome.simpleDescription':'welcome.recent')}</DialogDescription></DialogHeader>
-        {projectDialog==='new'?gallery:
-          <><div className="recent">{recent}</div><Button variant="outline" onClick={()=>void pickProject('open')}><FolderOpenIcon/>{t('edit.browse')}</Button></>}
+      {projectDialog==='new'?<NewProjectDialogContent {...galleryProps}/>:projectDialog&&<DialogContent className="recent-dialog">
+        <DialogHeader>
+          <DialogTitle>{t('shell.open')}</DialogTitle>
+          <DialogDescription>{t('welcome.recent')}</DialogDescription>
+        </DialogHeader>
+        <div className="recent">{recent}</div>
+        <Button variant="outline" onClick={()=>void pickProject('open')}><FolderOpenIcon/>{t('edit.browse')}</Button>
       </DialogContent>}
     </Dialog>
     {shareOpen==='case'&&project&&<SaveCaseDialog key={project.id} project={project} state={state} pending={libraryPending}
