@@ -58,7 +58,9 @@ def verify_models(root, overrides=None):
 
 def download_models(root=None):
     """Download what is missing into the model folder of the SG tools, or into `root`, and return where everything is."""
+    from libkakunouko import KitError
     from .studio import components as studio, resources  # Studio imports this module.
+    from .studio.messages import Notice
     found = studio.Components(resources.default_home())
     try:
         kit = found.kit
@@ -74,6 +76,8 @@ def download_models(root=None):
 
         kit.install(studio.H3, progress)
         return {row["id"]: row["path"] for row in kit.status(studio.H3)}
+    except KitError as error:
+        raise Notice(error.key, str(error), error.values) from error
     finally:
         found.close()
 

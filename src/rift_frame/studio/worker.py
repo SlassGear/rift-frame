@@ -763,7 +763,10 @@ class Studio:
 
     def kit_call(self, method, params, progress=None, cancelled=None):
         """One call to kakunouko from the page for models and components, or from a command."""
-        if method == "install":
+        self.components.retry()
+        if method == "model.choose":
+            call = lambda: self.components.choose_model(**params, cancelled=cancelled)  # noqa: E731
+        elif method == "install":
             call = lambda: self.components.install(params["feature"], progress, cancelled)  # noqa: E731
         else:
             call = lambda: self.components.kit.call(method, progress=progress, cancelled=cancelled, **params)  # noqa: E731
@@ -772,6 +775,8 @@ class Studio:
                 if method in KIT_CLOSES and self.runtime.running():
                     self.runtime.close()  # Its programs and weights are open files.
                 result = call()
+                if method in ("locations.set", "locations.move"):
+                    self.components.memory.user_chose_folders()
         else:
             result = call()
             if method in ("install", "bundle.import"):

@@ -70,6 +70,7 @@ class Components:
         self.features = {row["id"]: row["components"] for row in lock["features"]}
         self._kit, self._closed, self._opening = None, False, threading.Lock()
         self.failure, self.failed_at = None, 0
+        self.memory = earlier.Memory(self.home)
 
     @property
     def kit(self):
@@ -81,8 +82,9 @@ class Components:
                 self._kit.close()  # It died; the next one takes over.
                 self._kit = None
             if self._kit is None:
-                if self.failure and time.monotonic() - self.failed_at < PAUSE:
-                    raise KitError(self.failure.key, str(self.failure), self.failure.values)
+                failure = self.failure
+                if failure and time.monotonic() - self.failed_at < PAUSE:
+                    raise KitError(failure.key, str(failure), failure.values)
                 try:
                     self._kit = self._start()
                     self.failure = None
@@ -98,11 +100,25 @@ class Components:
         except OSError as error:
             raise KitError("kit.gone", f"Could not start {program}: {error}") from error
         try:
-            earlier.Earlier(self.home, kit, self.pinned, self.features).bring()
+            earlier.Earlier(self.home, kit, self.pinned, self.features, self.memory, lambda: self._closed).bring()
         except BaseException:
             kit.close()
             raise
         return kit
+
+    def retry(self):
+        """Try a start that failed again at once, because the user asks for something."""
+        self.failure = None
+
+    def choose_model(self, component, path="", cancelled=None):
+        """What the user chose, or stopped using, is not decided for them again."""
+        used = None if path else self.used_file(component)
+        self.kit.call("model.choose", component=component, path=path, cancelled=cancelled)
+        self.memory.user_chose(component, path, used)
+
+    def used_file(self, component):
+        rows = next((self.rows(feature) for feature, parts in self.features.items() if component in parts), {})
+        return rows.get(component, {}).get("path")
 
     def install(self, feature, progress=None, cancelled=None):
         kit = self.kit
@@ -130,14 +146,16 @@ class Components:
 
     def close(self):
         """Ends running downloads; they go on next time."""
+        self._closed = True  # Before the lock: a start that waits for another tool holds it, and stops waiting.
         with self._opening:
-            self._closed = True
             if self._kit:
                 self._kit.close()
                 self._kit = None
 
     def rows(self, feature):
-        return {row["id"]: row for row in self.kit.status(feature)}
+        rows = {row["id"]: row for row in self.kit.status(feature)}
+        self.memory.seen(rows)
+        return rows
 
     def folder(self, feature, component):
         """Where a pack is, or None while it is not installed."""

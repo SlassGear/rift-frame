@@ -3,6 +3,8 @@ import argparse
 import os
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -10,7 +12,7 @@ from libkakunouko import KitError
 
 import support
 from rift_frame import core, setup
-from rift_frame.studio import components, install, tela, worker
+from rift_frame.studio import components, earlier, install, tela, worker
 from rift_frame.studio.cli import system
 from rift_frame.studio.messages import Notice
 
@@ -122,7 +124,8 @@ class EarlierVersionTests(ComponentsCase):
 
     def test_a_folder_on_a_disk_that_is_away_is_not_made_on_another_disk(self):
         mount = self.root / "mounted"
-        for away in ("missing", "empty mount point"):
+        # Windows has no folder at all for a disk that is away.
+        for away in ("missing",) if os.name == "nt" else ("missing", "empty mount point"):
             with self.subTest(away):
                 folder = mount / "models" if away == "missing" else mount
                 mount.mkdir(exist_ok=True)
@@ -257,6 +260,250 @@ class EarlierVersionTests(ComponentsCase):
             with mock.patch("sys.stderr"):
                 paths = setup.download_models()
         self.assertTrue(all(Path(path).is_relative_to(old) for path in paths.values()))
+
+    def placed(self, folder, row, name=None):
+        """The weights of one model as a file in `folder`."""
+        path = Path(folder) / (name or Path(row["path"]).name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(f"weights of {row['id']}".encode())
+        return path
+
+    def file(self, found, row):
+        return {file["id"]: file for file in components.Models(found).inspect()["files"]}[row["id"]]
+
+    def another_tool_downloads(self):
+        """Another tool in the middle of a download. The result ends it."""
+        go_on, asked = threading.Event(), threading.Event()
+        answer = support.Handler.do_GET
+
+        def slow(handler):
+            asked.set()
+            go_on.wait(60)
+            answer(handler)
+
+        patched = mock.patch.object(support.Handler, "do_GET", slow)
+        patched.start()
+        self.addCleanup(patched.stop)
+        other = self.connect(self.root / "another app")
+        self.serve(other.kit)
+        download = threading.Thread(target=lambda: other.kit.install("video-tools"))
+        download.start()
+        self.assertTrue(asked.wait(30))
+
+        def end():
+            go_on.set()
+            download.join(30)
+
+        self.addCleanup(end)
+        return end
+
+    def test_a_start_does_not_wait_until_another_tool_has_downloaded(self):
+        old = self.root / "previously chosen"
+        self.weights(old)
+        self.chosen_before(old)
+        end = self.another_tool_downloads()
+        found = self.connect()
+        with mock.patch.object(earlier, "WAIT", 0.5, create=True), mock.patch("sys.stderr"):
+            start = threading.Thread(target=lambda: found.kit)
+            start.start()
+            start.join(15)
+            waiting = start.is_alive()
+            end()
+            start.join(30)
+        self.assertFalse(waiting)
+        self.assertNotIn(old, self.model_folders(found))
+        found.close()
+        self.assertEqual(self.model_folders(self.connect())[0], old)
+
+    def test_closing_does_not_wait_for_a_start(self):
+        old = self.root / "previously chosen"
+        self.weights(old)
+        self.chosen_before(old)
+        end = self.another_tool_downloads()
+        found = self.connect()
+        with mock.patch.object(earlier, "WAIT", 60, create=True), mock.patch("sys.stderr"):
+            start = threading.Thread(target=lambda: found.kit)
+            start.start()
+            while not found._opening.locked():
+                time.sleep(0.01)
+            time.sleep(1)
+            close = threading.Thread(target=found.close)
+            close.start()
+            close.join(10)
+            waiting = close.is_alive()
+            end()
+            close.join(30)
+            start.join(30)
+        self.assertFalse(waiting)
+
+    def test_the_first_folder_is_put_back_when_only_half_of_the_change_was_made(self):
+        other, old = self.root / "chosen elsewhere", self.root / "previously chosen"
+        found = self.connect(self.root / "another app")
+        found.kit.set_location("models", other)
+        found.close()
+        self.weights(old)
+        self.chosen_before(old)
+        change, calls = earlier.Earlier.set_first, []
+
+        def half(self, folder):
+            calls.append(folder)
+            if len(calls) == 2:
+                raise InterruptedError("Stopped")
+            change(self, folder)
+
+        with mock.patch.object(earlier.Earlier, "set_first", half), mock.patch("sys.stderr"):
+            found = self.connect()
+            self.assertEqual(self.model_folders(found), [old, other])
+            found.close()
+        found = self.connect()
+        self.assertEqual(self.model_folders(found), [other, old])
+        found.close()
+        self.assertEqual(self.model_folders(self.connect()), [other, old])
+
+    def test_what_the_user_chose_later_is_not_forgotten_with_its_disk_away(self):
+        row = setup.models()[0]
+        for way in ("page", "another tool", "command"):
+            with self.subTest(way):
+                automatic = self.placed(self.shared_models / "custom" / row["sha256"], row)
+                app = self.studio()
+                found = app.components
+                self.assertEqual(self.file(found, row)["path"], str(automatic))
+                own = self.placed(self.root / f"disk {way}", row, "own.safetensors")
+                if way == "page":
+                    app.kit_call("model.choose", {"component": row["id"], "path": str(own)})
+                elif way == "another tool":
+                    other = self.connect(self.root / "another app")
+                    other.kit.choose_model(row["id"], own)
+                    other.close()
+                    self.assertEqual(self.file(found, row)["path"], str(own))
+                else:
+                    with mock.patch.object(system.resources, "default_home", return_value=self.home):
+                        system.kakunouko(argparse.Namespace(arguments=["--json", "use", row["id"], str(own)]))
+                app.close()
+                automatic.unlink()
+                away = own.parent.rename(self.root / f"away {way}")
+                found = self.connect()
+                self.assertEqual(self.file(found, row)["status"], "unreadable")
+                away.rename(own.parent)
+                self.assertEqual(self.file(found, row)["path"], str(own))
+                found.kit.choose_model(row["id"])
+                found.close()
+                (self.home / "chosen-models.json").unlink(missing_ok=True)
+
+    def test_a_late_item_does_not_replace_what_the_user_chose_since(self):
+        row = setup.models()[0]
+        for state in ("ready", "offline"):
+            with self.subTest(state):
+                old = self.root / f"old disk {state}" / "old.safetensors"
+                self.home.mkdir(exist_ok=True)
+                core.write_json(self.home / "models.json", {"reference_files": {row["id"]: str(old)}})
+                found = self.connect()
+                self.assertEqual(self.file(found, row)["status"], "missing")
+                own = self.placed(self.root / f"own disk {state}", row, "own.safetensors")
+                found.kit.choose_model(row["id"], own)
+                found.close()
+                self.placed(old.parent, row, old.name)
+                away = own.parent.rename(self.root / f"away {state}") if state == "offline" else None
+                found = self.connect()
+                self.assertEqual(self.file(found, row)["path"], None if away else str(own))
+                if away:
+                    away.rename(own.parent)
+                    self.assertEqual(self.file(found, row)["path"], str(own))
+                found.kit.choose_model(row["id"])
+                found.close()
+                self.assertEqual(self.file(self.connect(), row)["status"], "missing")  # The item is done.
+
+    @unittest.skipIf(os.name == "nt" or os.geteuid() == 0, "needs a folder that this user cannot write to")
+    def test_a_read_only_folder_does_not_replace_a_choice_whose_disk_is_away(self):
+        row, weights = setup.models()[0], self.root / "read only"
+        own = self.placed(self.root / "own disk", row, "own.safetensors")
+        other = self.connect(self.root / "another app")
+        other.kit.choose_model(row["id"], own)
+        other.close()
+        away = own.parent.rename(self.root / "away")
+        self.weights(weights)
+        self.chosen_before(weights)
+        weights.chmod(0o555)
+        self.addCleanup(weights.chmod, 0o755)
+        found = self.connect()
+        self.assertEqual(self.file(found, row)["status"], "unreadable")
+        away.rename(own.parent)
+        self.assertEqual(self.file(found, row)["path"], str(own))
+        self.assertTrue(components.Models(found).inspect()["ready"])
+
+    def test_an_old_folder_that_comes_back_late_is_left_when_nothing_is_missing(self):
+        old = self.root / "old disk/models"
+        self.home.mkdir()
+        self.chosen_before(old)
+        self.connect().kit.status("h3")
+        for feature in ("h3", *setup.REFERENCE_GROUPS):
+            self.weights(self.shared_models, feature)
+        self.weights(old)
+        found = self.connect()
+        self.assertTrue(components.Models(found).inspect()["ready"])
+        self.assertNotIn(old, self.model_folders(found))
+
+    def test_a_file_that_the_user_stopped_using_is_not_found_again(self):
+        row = setup.models()[0]
+        place = self.placed(self.shared_models / "custom" / row["sha256"], row)
+        for way in ("page", "command"):
+            with self.subTest(way):
+                app = self.studio()
+                if way == "command":
+                    app.kit_call("model.choose", {"component": row["id"], "path": str(place)})
+                self.assertEqual(self.file(app.components, row)["path"], str(place))
+                if way == "page":
+                    app.kit_call("model.choose", {"component": row["id"], "path": ""})
+                app.close()
+                if way == "command":
+                    with mock.patch.object(system.resources, "default_home", return_value=self.home):
+                        system.kakunouko(argparse.Namespace(arguments=["use", row["id"]]))
+                found = self.connect()
+                self.assertEqual(self.file(found, row)["status"], "missing")
+                found.close()
+
+    def test_a_record_that_cannot_be_written_does_not_hide_the_models(self):
+        row = setup.models()[0]
+        self.placed(self.shared_models / "custom" / row["sha256"], row)
+        app = self.studio()
+        self.assertTrue(self.file(app.components, row)["chosen"])
+        own = self.placed(self.root / "own disk", row, "own.safetensors")
+        with mock.patch.object(earlier.core, "write_json", side_effect=OSError("full")), mock.patch("sys.stderr"):
+            app.kit_call("model.choose", {"component": row["id"], "path": str(own)})
+            self.assertEqual(self.file(app.components, row)["path"], str(own))
+
+    def test_something_the_user_asks_for_is_tried_at_once_after_a_failed_start(self):
+        app = self.studio()
+        app.components.close()
+        app.components = components.Components(self.home)
+        self.addCleanup(app.components.close)
+        with mock.patch.object(components, "Connection", side_effect=KitError("store.busy")):
+            self.assertEqual(components.Models(app.components).inspect()["problem"]["key"], "store.busy")
+        self.assertEqual(components.Models(app.components).inspect()["problem"]["key"], "store.busy")
+        self.assertTrue(app.kit_call("locations.get", {}))
+
+    def test_only_a_reason_that_stops_the_download_too_ends_the_import_of_parts(self):
+        self.earlier_parts()
+        found = self.connect()
+        pinned = found.pinned["comfy-runtime-cu130"]
+        for key in ("internal", "bundle.damaged", "pack.incomplete"):
+            with mock.patch.object(components.Connection, "import_bundle", side_effect=KitError(key)):
+                earlier.import_parts(self.home, found.kit, pinned)
+        for error in (KitError("disk.full"), KitError("location.notWritable"), InterruptedError("Stopped")):
+            with mock.patch.object(components.Connection, "import_bundle", side_effect=error), self.assertRaises(type(error)):
+                earlier.import_parts(self.home, found.kit, pinned)
+
+    def test_the_download_command_names_the_reason(self):
+        with mock.patch.dict("os.environ", RIFT_FRAME_KAKUNOUKO=str(self.root / "none")), self.assertRaises(Notice) as caught:
+            setup.download_models()
+        self.assertEqual(caught.exception.key, "kit.gone")
+
+    def test_an_empty_folder_counts_where_a_disk_that_is_away_has_none(self):
+        old = self.root / "previously chosen"
+        old.mkdir()
+        self.chosen_before(old)
+        with mock.patch.object(earlier, "EMPTY_MAY_BE_AWAY", False, create=True):
+            self.assertEqual(self.model_folders(self.connect())[0], old)
 
     def test_a_bundle_is_made_with_its_licenses_or_not_at_all(self):
         with mock.patch.object(system.subprocess, "call") as program, self.assertRaises(Notice) as caught:
