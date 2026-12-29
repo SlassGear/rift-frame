@@ -486,6 +486,31 @@ class EarlierVersionTests(ComponentsCase):
         self.assertTrue(found.rows("h3")[row["id"]]["chosen"])
         self.assertTrue(components.Models(found).inspect()["ready"])
 
+    def test_a_bundle_used_in_place_whose_disk_is_away_holds_up_only_its_own_models(self):
+        disk = self.root / "disk"
+        app = self.studio()
+        kit = app.components.kit
+        self.serve(kit)
+        bundle = kit.create_bundle(disk / "bundle", ["h3"])
+        kit.import_bundle(bundle, reference=True, model_folder=self.shared_models)
+        for file in app.models.inspect()["files"]:
+            self.assertTrue(Path(file["path"]).is_relative_to(disk), file["path"])
+        away = disk.rename(self.root / "away")
+        self.assertEqual({file["status"] for file in app.models.inspect()["files"]}, {"unreadable"})
+        self.asked.clear()
+        with self.assertRaises(KitError) as caught:
+            app.kit_call("install", {"feature": "h3"})
+        self.assertEqual((caught.exception.key, self.asked), ("location.offline", []))
+        other = setup.models("reference-motion")
+        self.assertGreater(app.components.missing_bytes("reference-motion"), 0)
+        app.kit_call("install", {"feature": "reference-motion"})
+        self.assertEqual(len(self.asked), len(other))
+        for row in other:
+            self.assertTrue((self.shared_models / row["path"]).is_file(), row["path"])
+        self.assertFalse(disk.exists())
+        away.rename(disk)
+        self.assertTrue(app.models.inspect()["ready"])
+
     def test_an_old_folder_that_comes_back_late_is_left_when_nothing_is_missing(self):
         old = self.root / "old disk/models"
         self.home.mkdir()
