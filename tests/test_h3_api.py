@@ -1,4 +1,5 @@
 import hashlib
+import http.server
 import json
 import os
 from pathlib import Path
@@ -6,10 +7,15 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest import mock
+import urllib.error
+import urllib.request
 
 from PIL import Image
+
+from test_cli import CliCase, figure
 
 from rift_frame import core
 from rift_frame.studio import h3_api, install, runtime
@@ -38,6 +44,57 @@ class Service:
 
     def urls(self, method):
         return [url for sent, url, _ in self.sent if sent == method]
+
+
+class LocalService(http.server.BaseHTTPRequestHandler):
+    """A MiniMax V2 service on this computer, over real HTTP."""
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, data, kind="application/json"):
+        data = data if isinstance(data, bytes) else json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def refuse(self, status, message):
+        self.answer(status, dict(type="error", error=dict(type="refused", message=message, http_code=str(status))))
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.headers["Authorization"] != "Bearer " + KEY:
+            return self.refuse(401, "wrong token")
+        if self.server.refusal:
+            return self.refuse(*self.server.refusal)
+        self.server.bodies.append(body)
+        self.answer(200, dict(task_id=f"t{len(self.server.bodies)}"))
+
+    def do_GET(self):
+        if self.path == "/files/clip.mp4":
+            self.server.download_keys.append(self.headers["Authorization"])
+            return self.answer(200, self.server.clip, "video/mp4")
+        if self.headers["Authorization"] != "Bearer " + KEY:
+            return self.refuse(401, "wrong token")
+        self.server.polls.append(self.path.rsplit("/", 1)[1])
+        status = self.server.statuses.pop(0) if self.server.statuses else "succeeded"
+        done = dict(content=dict(url=self.server.address + "/files/clip.mp4")) if status == "succeeded" else {}
+        self.answer(200, dict(task=dict(status=status, **done)))
+
+
+def local_service(case, clip=b"video"):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LocalService)
+    server.address = f"http://127.0.0.1:{server.server_port}"
+    server.clip, server.refusal, server.bodies, server.polls, server.download_keys = clip, None, [], [], []
+    server.statuses = ["queued", "running"]
+    thread = threading.Thread(target=server.serve_forever, kwargs=dict(poll_interval=.02), daemon=True)
+    thread.start()
+    case.addCleanup(thread.join)
+    case.addCleanup(server.server_close)
+    case.addCleanup(server.shutdown)
+    return server
 
 
 class H3ApiTests(unittest.TestCase):
@@ -181,6 +238,88 @@ class H3ApiTests(unittest.TestCase):
     def test_lengths_round_up_to_what_the_service_sells(self):
         self.assertEqual([h3_api.seconds_for("minimax", n) for n in (22, 96, 97, 260)], [4, 4, 5, 11])
         self.assertEqual([h3_api.seconds_for("modelscope", n) for n in (72, 73, 260)], [3, 5, 10])
+        self.assertEqual([h3_api.seconds_for("custom", n) for n in (56, 73, 400)], [3, 4, 15])
+
+    def test_only_addresses_on_this_computer_are_taken(self):
+        for text, address in ((" 127.0.0.1:8289/ ", "http://127.0.0.1:8289"), ("http://LOCALHOST:80", "http://localhost:80"),
+                              ("https://[::1]:9", "https://[::1]:9")):
+            self.assertEqual(install.local_address(text), address)
+        for text in ("http://192.168.1.5:8289", "https://api.example", "http://127.0.0.1.example:80", "http://0.0.0.0:1",
+                     "http://127.0.0.1\\@example.com"):
+            with self.subTest(text), self.assertRaises(Notice) as caught:
+                install.local_address(text)
+            self.assertIn(caught.exception.key, ("api.addressNotLocal", "api.addressInvalid"))
+        for text in ("", None, "ftp://127.0.0.1", "http://127.0.0.1:99999", "http://me@127.0.0.1", "http://127.0.0.1/v2",
+                     "http://127.0.0.1?x=1", "http://[::1"):
+            with self.subTest(text), self.assertRaises(Notice) as caught:
+                install.local_address(text)
+            self.assertEqual(caught.exception.key, "api.addressInvalid")
+        choice = install.EngineChoice(self.root)
+        self.assertEqual(choice.get()["api_address"], install.API_ADDRESS)
+        self.assertEqual(choice.set(api_address="localhost:9000/")["api_address"], "http://localhost:9000")
+        with self.assertRaises(Notice) as caught:
+            choice.set(api_address="http://192.168.1.5:8289")
+        self.assertEqual(caught.exception.key, "api.addressNotLocal")
+        self.assertEqual(choice.get()["api_address"], "http://localhost:9000")
+        core.write_json(choice.path, dict(api_address="http://192.168.1.5:8289"))  # edited by hand
+        self.assertEqual(choice.get()["api_address"], install.API_ADDRESS)
+
+    def test_a_sent_task_keeps_asking_the_address_that_took_it(self):
+        old, new = "http://127.0.0.1:7001", "http://127.0.0.1:7002"
+        service = Service(POST=dict(task_id="t1"), GET=dict(task=dict(status="running")))
+        closing = iter([False] * 3)
+        with self.assertRaises(runtime.PendingSubmission):
+            self.run_api("custom", service, address=old, closing=lambda: next(closing, True))
+        self.assertEqual((self.job()["address"], service.sent[0][2]["duration"]), (old, 3))
+        service = Service(GET=dict(task=dict(status="succeeded", content=dict(url=VIDEO))))
+        self.run_api("custom", service, address=new)
+        self.assertEqual(service.urls("GET"), [old + "/v2/query/video_generation/t1"])
+
+    def test_a_task_record_cannot_send_the_key_elsewhere(self):
+        core.write_json(self.attempt / "job.json", dict(provider="custom", submission_attempts=1, task_id="t1",
+                                                        address="http://192.168.1.5:8289"))
+        service = Service()
+        with self.assertRaises(runtime.PendingSubmission):
+            self.run_api("custom", service, address=install.API_ADDRESS)
+        self.assertEqual(service.sent, [])
+
+    def test_a_service_that_is_not_running_was_sent_nothing(self):
+        refused = urllib.error.URLError(ConnectionRefusedError("refused"))
+        with self.assertRaises(Notice) as caught:
+            self.run_api("custom", Service(POST=refused), address="http://127.0.0.1:7001")
+        self.assertEqual((caught.exception.key, self.job()["submission_attempts"]), ("api.unreachable", 0))
+        # Not sent, so it goes to the address chosen now.
+        service = Service(POST=dict(task_id="t1"), GET=dict(task=dict(status="succeeded", content=dict(url=VIDEO))))
+        self.run_api("custom", service, address="http://127.0.0.1:7002")
+        self.assertEqual(service.urls("POST"), ["http://127.0.0.1:7002/v2/video_generation"])
+
+    def test_this_computer_is_reached_without_the_system_proxy(self):
+        server = local_service(self)
+        used = []
+
+        class Proxy(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                used.append(self.path)
+                self.send_error(502)
+
+            def log_message(self, *_):
+                pass
+
+        proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        self.addCleanup(proxy.server_close)
+        self.addCleanup(proxy.shutdown)
+        env = {name: value for name, value in os.environ.items() if not name.lower().endswith("_proxy")}
+        with mock.patch.dict(os.environ, dict(env, http_proxy=f"http://127.0.0.1:{proxy.server_port}"), clear=True):
+            opener = urllib.request.build_opener(h3_api._NoRedirect, h3_api._Proxies)
+            downloader = urllib.request.build_opener(h3_api._Proxies)
+        with mock.patch.object(h3_api, "_opener", opener), mock.patch.object(h3_api, "_downloader", downloader):
+            self.assertEqual(h3_api.service_at("custom", server.address).poll(KEY, "t1")[0], "running")
+            h3_api.fetch_video(server.address + "/files/clip.mp4", self.root / "clip.mp4", lambda: None)
+            self.assertEqual(used, [])
+            with self.assertRaises(OSError):  # any other address still goes through the proxy
+                h3_api.fetch_video("http://files.example/clip.mp4", self.root / "other.mp4", lambda: None)
+        self.assertEqual(used, ["http://files.example/clip.mp4"])
 
     def test_keys_stay_in_a_private_file(self):
         if os.name != "nt":
@@ -227,6 +366,40 @@ class H3ApiTests(unittest.TestCase):
         h3_api.decode(self.pack, video, self.root / "out")
         raw = json.loads((self.root / "out/raw.json").read_text(encoding="utf-8"))
         self.assertEqual((len(raw["frames"]), raw["fps"]), (24, "24"))
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+class CustomServiceFlow(CliCase):
+    """A take from the command to its frames, by a real worker over real HTTP."""
+
+    def test_generate_with_a_service_on_this_computer(self):
+        clip = self.root / "clip.mkv"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=512x512:rate=24:duration=3",
+                        "-c:v", "ffv1", str(clip)], check=True)
+        server = local_service(self, clip.read_bytes())
+        # A proxy that is not there: this computer has to be reached without it.
+        run = lambda *args, **kw: self.run_cli(*args, http_proxy="http://127.0.0.1:9", no_proxy="", **kw)  # noqa: E731
+        hero = self.root / "hero"
+        run("project", "new", hero, "--name", "Hero", "--motions", "original")
+        run("image", "import", figure(self.root / "front.png"), "--role", "direction", "--direction", "S", "--accept",
+            "--fit", "original")
+        self.assertEqual(run("engine", "set", "--address", "http://192.168.1.5:8289", code=2)["key"], "api.addressNotLocal")
+        engine = run("engine", "set", "--engine", "api", "--provider", "custom", "--address", server.address)
+        self.assertEqual((engine["api_provider"], engine["api_address"]), ("custom", server.address))
+        run("engine", "api-key", "custom", RIFT_FRAME_API_KEY=KEY)
+
+        server.refusal = (402, "not enough credit left")
+        refused = run("generate", "Walk", "--directions", "S", "--no-process", code=2)
+        self.assertIn("not enough credit left", refused["detail"])
+        server.refusal = None
+        run("generate", "Walk", "--directions", "S", "--no-process")
+        self.assertEqual(server.polls, ["t1"] * 3)  # queued, running, succeeded
+        self.assertEqual(server.download_keys, [None])
+        body = server.bodies[0]
+        self.assertEqual(sorted(body), ["content", "duration", "generate_audio", "model", "ratio", "resolution"])
+        (raw,) = run("source", "list")["clips"]
+        frames = sorted((hero / "runs" / raw["id"] / "raw-source").rglob("*.png"))
+        self.assertEqual(len(frames), 72)  # every frame of the three seconds, for the 56 of the card
 
 
 if __name__ == "__main__":

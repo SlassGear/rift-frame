@@ -678,10 +678,31 @@ class RuntimePack:
 
 
 ENGINES = ("comfyui", "tela", "api")
-API_PROVIDERS = ("minimax", "minimax-global", "modelscope")
+API_PROVIDERS = ("minimax", "minimax-global", "modelscope", "custom")
+API_ADDRESS = "http://127.0.0.1:8289"
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
 VRAM_BUDGETS = ("auto", "3gb", "4gb", "6gb", "8gb", "10gb", "12gb", "16gb", "24gb")
 # tela keeps DiT weights in host memory sized from physical RAM; a lower limit streams the rest from disk.
 RAM_BUDGETS = {"auto": None, "16gb": 16384, "8gb": 8192}
+
+
+def local_address(text):
+    """The address of an H3 service on this computer, rebuilt from its parts so nothing else in the text survives."""
+    text = text.strip() if isinstance(text, str) else ""
+    try:
+        parts = urllib.parse.urlsplit(text if "://" in text else "http://" + text)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        host = port = None
+    if not host or port == 0 or parts.scheme not in ("http", "https") or parts.path not in ("", "/") \
+            or parts.query or parts.fragment or "@" in parts.netloc:
+        raise Notice("api.addressInvalid", f"Enter only the service's address and port, such as {API_ADDRESS}",
+                     {"example": API_ADDRESS})
+    if host not in LOOPBACK:
+        # The key and the character's pictures would leave this computer, over plain HTTP in most setups.
+        raise Notice("api.addressNotLocal", f"{host} is not this computer. The key and pictures are sent to this address, so "
+                     "only 127.0.0.1, localhost and [::1] are allowed", {"host": host})
+    return f"{parts.scheme}://{f'[{host}]' if ':' in host else host}" + (f":{port}" if port else "")
 
 
 class EngineChoice:
@@ -698,12 +719,18 @@ class EngineChoice:
         # Limits default to auto, the fastest choice; tela sizes itself from free VRAM and, above 20 GiB of RAM, from
         # this machine's memory (smaller machines get the 8 GB plan, see tela.auto_host_ram).
         ram = stored.get("ram_budget") if stored.get("ram_budget") in RAM_BUDGETS else "auto"
+        try:
+            address = local_address(stored.get("api_address"))
+        except Notice:
+            address = API_ADDRESS
         return {"engine": engine, "vram_budget": budget, "ram_budget": ram, "spark": stored.get("spark") is True,
                 "api_provider": stored.get("api_provider") if stored.get("api_provider") in API_PROVIDERS else "minimax",
+                "api_address": address,  # of the custom service
                 # ModelScope only reads public pictures; nothing is published before the user agreed to that.
                 "api_publish": stored.get("api_publish") is True}
 
-    def set(self, engine=None, vram_budget=None, spark=None, ram_budget=None, api_provider=None, api_publish=None):
+    def set(self, engine=None, vram_budget=None, spark=None, ram_budget=None, api_provider=None, api_publish=None,
+            api_address=None):
         value = self.get()
         if engine is not None:
             if engine not in ENGINES:
@@ -729,6 +756,8 @@ class EngineChoice:
             if type(api_publish) is not bool:
                 raise ValueError("Publishing pictures must be on or off")
             value["api_publish"] = api_publish
+        if api_address is not None:
+            value["api_address"] = local_address(api_address)
         core.write_json(self.path, value)
         return value
 

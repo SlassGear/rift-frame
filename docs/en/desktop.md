@@ -140,15 +140,16 @@ Under **Settings → H3 Generation → H3 Engine**, choose **ComfyUI** (default)
 
 Generate in the cloud using your own API key with no local GPU or 50 GB weights required. Under **Settings → H3 Generation → H3 Engine**, pick **External H3 API**, select a provider, and enter your key (first use downloads the pinned FFmpeg component to extract PNG frames from returned video).
 
-| | MiniMax Official (China / Global) | ModelScope |
-| --- | --- | --- |
-| Endpoint | `/v2/video_generation`, `MiniMax-H3` | `/v1/videos/generations`, `MiniMax/MiniMax-H3` |
-| Reference images | Sent directly with request (private) | Must be read from a public `modelscope.cn` URL |
-| Anchored frames | First & last frame | First frame only |
-| Duration | 4–15 seconds | 3, 5, or 10 seconds |
-| Resolution | 768P | Action card canvas size |
+| | MiniMax Official (China / Global) | ModelScope | Custom (MiniMax V2 compatible) |
+| --- | --- | --- | --- |
+| Endpoint | `/v2/video_generation`, `MiniMax-H3` | `/v1/videos/generations`, `MiniMax/MiniMax-H3` | Same as MiniMax Official |
+| Reference images | Sent directly with request (private) | Must be read from a public `modelscope.cn` URL | Sent with the request to the local address |
+| Anchored frames | First & last frame | First frame only | First & last frame |
+| Duration | 4–15 seconds | 3, 5, or 10 seconds | 3–15 seconds |
+| Resolution | 768P | Action card canvas size | Decided by the service; the first frame is sent at canvas size |
 
 - **Duration & compression**: APIs generate whole-second H.264 videos; Studio picks the shortest duration covering the requested frames and keeps all returned frames (lossy video has slightly lower fidelity than lossless local frames).
+- **Custom service**: A program on this computer that speaks the MiniMax V2 API. Enter its address (default `http://127.0.0.1:8289`) and put its token in the API key field. Only `127.0.0.1`, `localhost`, and `[::1]` are accepted, because the key and reference pictures are sent there; local addresses bypass the system proxy. The address is recorded in the task's `job.json`, so tasks already sent keep asking their original address after you change it, using the currently saved token. If the service is not running, nothing is sent and the task fails; retry it once the service is up.
 - **ModelScope temporary public uploads**: Each run creates a temporary public repo `rift-frame-ref-…` under your account for frame 0 and deletes it upon completion, failure, or cancellation. Explicit opt-in is required in Settings; any cleanup failure is logged under `cleanup_error` in `job.json`.
 - **Unsupported features**: Global character sheet, pose guides, reference motion, and (on ModelScope) last-frame anchoring are flagged explicitly on action cards rather than silently ignored.
 - **Matting**: Without a local GPU runtime for ToonOut, raw clips are generated and can be matted offline using **SG-02 Null Matte**.

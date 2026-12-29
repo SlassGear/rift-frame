@@ -865,7 +865,7 @@ class Studio:
                     raise Notice("h3Setup.configurationBusy",
                                  "Wait for H3 to start or the current task to finish, or return from ComfyUI")
                 self.engine.set(args.get("engine"), args.get("vram_budget"), args.get("spark"), args.get("ram_budget"),
-                                args.get("api_provider"), args.get("api_publish"))
+                                args.get("api_provider"), args.get("api_publish"), args.get("api_address"))
             self.request_h3_preparation()
             return self.current()
         if method == "api.key":
@@ -1470,9 +1470,10 @@ class Studio:
                                                    else self.engine.get()["engine"])
                 self.estimating("begin", id, kind, spec, engine, learn=not started)
                 if engine == "api":
-                    source = runtime.h3_api(self.tela, self.engine.get()["api_provider"], self.api_keys, p.root, attempt,
+                    choice = self.engine.get()
+                    source = runtime.h3_api(self.tela, choice["api_provider"], self.api_keys, p.root, attempt,
                                             spec, cancelled=cancelled, progress=progress, closing=self.stop.is_set,
-                                            send_gate=send_gate)
+                                            send_gate=send_gate, address=choice["api_address"])
                 elif engine == "tela":
                     source = runtime.h3_tela(self.tela, self.engine.get(), self.models.paths(), p.root, attempt, spec,
                                              cancelled=cancelled, progress=progress, closing=self.stop.is_set)
