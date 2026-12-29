@@ -825,11 +825,13 @@ test('one direction unlocks the same card, and external PNGs can start independe
     for(const id of ['pixel-'+walk.id,'export'])await expect(card(page,id)).toHaveAttribute('data-state','waiting');
     await expect(card(page,'postprocess')).toHaveAttribute('data-state','off');
     await expect(page.getByRole('complementary',{name:'Next step'}).getByRole('status')).toHaveText('Add at least one direction image in the reference card.');
-    // Add motion stays clickable and explains what unlocks it; the fix closes the dialog and shows the card.
+    // Special motions can start from a picture of their own; walk and run wait for the direction images.
     await page.locator('.flow-tools').getByRole('button',{name:'Add motion',exact:true}).click();
     const adding=page.getByRole('dialog');
-    await expect(adding.getByTestId('add-motion-blocked')).toContainText('Add a direction reference');
-    await adding.getByRole('button',{name:'Go to the reference card'}).click();
+    await expect(adding.getByTestId('add-motion-own')).toContainText('Walk and run need a direction image first');
+    await expect(adding.getByRole('button',{name:'Run',exact:true})).toHaveCount(0);
+    await expect(adding.getByRole('button',{name:'Custom motion',exact:true})).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(adding).toBeHidden();
 
     const files=['000','001'].map(i=>fileURLToPath(new URL('./fixtures/walk-S/'+i+'.png',import.meta.url)));
@@ -2733,6 +2735,155 @@ test('start cards lead into a library example and the guide follows its progress
     await expect(page.getByRole('complementary',{name:'Next step'})).toHaveCount(0);
   } finally {
     await cleanupDesktop(app);
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
+test('a special motion starts, passes and ends in pictures of its own',async({},testInfo)=>{
+  const root=await mkdtemp(path.join(tmpdir(),'h3-keyframes-'));
+  const data=path.join(root,'studio'), target=path.join(root,'project');
+  await mkdir(target);
+  await preset(data);
+  // One figure on one sheet: standing, crouched on the same floor, and jumping.
+  const figure=(name,top,bottom)=>writeFile(path.join(root,name),png(900,900,(x,y)=>
+    x>=330&&x<570&&y>=top&&y<bottom?[40,90,215,255]:[0,0,0,0],true)).then(()=>path.join(root,name));
+  const [stand,crouch,jumping]=await Promise.all([figure('stand.png',120,820),figure('crouch.png',420,820),figure('jump.png',40,740)]);
+  let app;
+  try {
+    app=await launch(data);
+    const page=await app.firstWindow();
+    await pickFolder(app,target);
+    await selectMotionTemplate(page,'original');
+    await page.getByRole('button',{name:'New project (your own character)'}).click();
+    await expect(card(page,'design')).toBeVisible();
+    await page.locator('.flow-tools').getByRole('button',{name:'Add motion',exact:true}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'Custom motion',exact:true}).click();
+    // Edits stay in the window until they are saved.
+    const node=async()=>{
+      await page.getByRole('button',{name:'Save Project',exact:true}).click();
+      await expect(page.getByRole('button',{name:'Save Project',exact:true})).toBeDisabled();
+      return (await state(page)).project.action_nodes.at(-1);
+    };
+    const id=(await node()).id, motion=card(page,id);
+    await expect(motion.getByTestId('generate-blocked')).toContainText('Choose a start picture');
+    await motion.getByTestId('generate-blocked').getByRole('button',{name:'Edit keyframes…'}).click();
+    const editor=page.getByTestId('keyframe-editor');
+    const add=async(file,button)=>{
+      await picks(app,[file]);
+      const before=(await state(page)).project.images.length;
+      await editor.getByRole('button',{name:button}).click();
+      // A start picture shorter than the canvas asks for its size first; the others keep their margins and size.
+      const check=page.getByTestId('image-check');
+      await expect.poll(async()=>await check.isVisible()||(await state(page)).project.images.length>before).toBe(true);
+      if(await check.isVisible()){
+        await check.getByRole('radio').last().click();
+        await check.getByRole('button',{name:'Import as it is'}).click();
+      }
+      await expect.poll(async()=>(await state(page)).project.images.length).toBe(before+1);
+      return (await state(page)).project.images.find(image=>image.label===path.basename(file,'.png')).id;
+    };
+    const start=await add(stand,'Import a PNG for Start');
+    const middle=await add(crouch,'Add middle picture…');
+    await expect(editor.locator('[data-slot=middle-0]')).toContainText('Frame 29 · 1.17 s');
+    const end=await add(jumping,'Add end picture…');
+    await editor.locator('[data-slot=middle-0]').getByRole('spinbutton').fill('40');
+    // Frame 23 of 56: the worker and the dialog agree, and say how the picture is placed.
+    await expect(editor.locator('[data-slot=middle-0]')).toContainText('Frame 23 · 0.92 s');
+    await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+    await expect(motion.getByTestId('generate-blocked')).toContainText('Enter the prompt');
+    await motion.getByTestId('generate-blocked').getByRole('button').click();
+    const body=page.getByRole('dialog').locator('section').filter({hasText:'Motion description'});
+    await body.getByRole('button',{name:'Rewrite'}).click();
+    await body.getByRole('textbox').fill('Crouch, then jump.');
+    await page.keyboard.press('Escape');
+    const saved=await node();
+    expect(saved).toMatchObject({view_id:start,loop:false,keyframes:{middle:[{image:middle,at:40}],end},
+      prompt_layer:{detailed_description:'Crouch, then jump.'}});
+    const preview=await page.evaluate(async({project,action})=>(await window.studio.call('h3.previewPrompt',
+      {project,action,direction:'S'})).result,{project:(await state(page)).project.id,action:saved});
+    expect(preview.issue).toBeUndefined();
+    expect(preview.keyframes.pictures).toEqual([{image:middle,frame:22,framing:'start'},{image:end,frame:55,framing:'start'}]);
+    await motion.getByRole('button',{name:'Edit keyframes…'}).click();
+    await expect(editor.locator('[data-slot=end]')).toContainText('keeps its relative size');
+    await expect(motion.locator('.keyframe-cell')).toHaveCount(3);
+    await page.screenshot({path:testInfo.outputPath('keyframes.png'),animations:'disabled'});
+    await editor.getByRole('button',{name:'Remove End'}).click();
+    await editor.getByRole('button',{name:'Remove Middle 1'}).click();
+    await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
+    await expect(motion.getByTestId('keyframe-strip')).toBeVisible();
+    expect(await node()).not.toHaveProperty('keyframes');
+  } finally {
+    await app?.close();
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
+test('versions play side by side by the clock and one of them can be used at once',async({},testInfo)=>{
+  const root=await mkdtemp(path.join(tmpdir(),'h3-compare-'));
+  const profile=path.join(root,'profile'), target=path.join(root,'project');
+  let app;
+  try {
+    await Promise.all([preset(profile),mkdir(target)]);
+    await seedLibrary(profile);
+    const clip=await opaqueFrames(root);
+    app=await launch(profile);
+    const page=await app.firstWindow();
+    await pickFolder(app,target);
+    await useTemplate(page);
+    await expect(card(page,'design')).toBeVisible();
+    const raw=await importOpaque(page,clip.frames);
+    const project=(await state(page)).project.id;
+    const call=(method,args)=>page.evaluate(([method,args])=>window.studio.call(method,args),[method,{project,...args}]);
+    const matted=[];
+    for(let round=0;round<2;round++){
+      const reply=await call('source.matte_import',{source:raw.id,path:path.join(root,'matted')});
+      expect(reply.ok).toBe(true);
+      matted.push(reply.result.source);
+    }
+    // Two finished versions of one clip; the second is half as long and does not repeat.
+    for(const recipe of [{},{stop:'4',loop:false,finish:true}]){
+      const count=(await state(page)).project.renders.length;
+      expect((await call('pixels.enqueue',{source:matted[1],recipe})).ok).toBe(true);
+      await expect.poll(async()=>(await state(page)).project.renders.length,{timeout:60_000}).toBe(count+1);
+    }
+    await page.reload();
+    const id='pixel-'+raw.id, panel=card(page,id);
+    await expect(panel).toBeVisible();
+    await jump(page,id);
+    await panel.getByTestId('compare-versions').click();
+    const dialog=page.getByTestId('compare-dialog');
+    await expect(dialog.locator('figure')).toHaveCount(2);
+    const renders=(await state(page)).project.renders;
+    const short=renders.find(r=>r.frame_count===4), long=renders.find(r=>r.frame_count===8);
+    const frame=row=>dialog.locator(`figure[data-version="${row.id}"]`).getAttribute('data-frame');
+    // Only what differs is listed, for both versions.
+    const notes=dialog.locator(`[data-notes="${short.id}"]`);
+    await expect(notes).toContainText('Frame range');
+    await expect(notes).toContainText('Loop');
+    await expect(notes).not.toContainText('Sizes');
+    // The same moment: past its end the short clip holds its last frame while the long one goes on.
+    const time=dialog.getByLabel('Time',{exact:true});
+    await time.fill('0.09');
+    await expect.poll(async()=>[await frame(long),await frame(short)]).toEqual(['2','2']);
+    await dialog.getByRole('button',{name:'Next frame'}).click();
+    await dialog.getByRole('button',{name:'Next frame'}).click();
+    await expect.poll(async()=>[await frame(long),await frame(short)]).toEqual(['4','3']);
+    await dialog.getByRole('button',{name:'Play animation'}).click();
+    await expect.poll(()=>frame(long)).not.toBe('4');
+    await dialog.getByRole('button',{name:'Pause animation'}).click();
+    await page.screenshot({path:testInfo.outputPath('compare.png'),animations:'disabled'});
+    // The newest is in use; choosing the other one pins it for export.
+    await expect(notes.getByTestId('compare-used')).toBeVisible();
+    await dialog.locator(`[data-notes="${long.id}"]`).getByRole('button',{name:'Use this version'}).click();
+    await expect(dialog.locator(`[data-notes="${long.id}"]`).getByTestId('compare-used')).toBeVisible();
+    await dialog.getByRole('button',{name:/^Raw clips/}).click();
+    await expect(dialog.locator('figure')).toHaveCount(2);
+    await dialog.locator(`[data-notes="${matted[0]}"]`).getByRole('button',{name:'Use this version'}).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Save Project',exact:true}).click();
+    await expect.poll(async()=>(await state(page)).project.canvas_draft).toMatchObject({export_ids:[long.id],inputs:{[raw.id]:matted[0]}});
+  } finally {
+    await app?.close();
     await rm(root,{recursive:true,force:true,maxRetries:3});
   }
 });

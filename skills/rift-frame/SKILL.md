@@ -56,7 +56,9 @@ work in the app afterwards, and you can continue theirs.
    character that still use earlier pictures, each with the command that changes it. Tell the user before changing them.
    Done when `directions` lists every direction you need. Look at the PNGs: facing and identity are yours to check.
 4. **Plan motions.** A new project already has some; see `action list`. Then `action add`, `action set`, `action remove`.
-   `action prompt MOTION --direction S` prints what H3 will be told.
+   A motion other than walk and run can start, pass and end in pictures of its own (`--view`, `--middle`, `--end`), even
+   without a direction image. For a crouch or a jump, draw them all on one canvas size with the character where it belongs.
+   `action prompt MOTION --direction S` prints what H3 will be told, and at which frame each picture stands.
    Done when each motion has the directions, length and prompt you want.
 5. **Generate.** Start with one direction: `generate Walk --directions S`. Clips are matted and pixelated as well unless
    the motion says otherwise.
@@ -64,6 +66,7 @@ work in the app afterwards, and you can continue theirs.
 6. **Review.** `clip sheet VERSION --out sheet.png`, then open the picture. Check facing, identity, limbs, feet on the
    ground, clean edges and the loop seam. Bad motion needs a new seed or prompt; bad edges need `pixels set`, then
    `pixels run`.
+   To choose between versions, `clip sheet A B --out compare.png` puts them in rows at the same moments.
    Done when you would show it to the user, and have. Then generate the other directions.
 7. **Finish.** Trim with `pixels set CLIP --start A --stop B` and `pixels run CLIP`; both count raw frames from 0. For one palette across all clips:
    `post set --on`, and look at the sheet again.

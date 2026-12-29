@@ -5,6 +5,7 @@ import {Label} from '@/components/ui/label';
 import {NativeSelect} from '@/components/ui/native-select';
 import {CadenceBadge, playedFrames} from './cadence';
 import {knownMessage, useI18n} from './i18n';
+import {frameAt, useClock} from './playback';
 import {frameAsset, PostBadge} from './postprocess';
 import {PreviewBackgroundSwitch} from './preview-background';
 import {asset, seconds, type Project} from './types';
@@ -38,26 +39,10 @@ export function Preview({project,picked}: {project:Project;picked:string}) {
   const times = useMemo(() => timingKey ? timingKey.split(',').map(seconds) : [], [timingKey]);
   const loop=render?.options.loop??raw?.provenance.loop??true;
   useEffect(()=>{setFrame(0);setPlay(false);},[render?.id,raw?.id,size,whole]);
-  useEffect(()=>{
-    if (!play || !times.length) return;
-    let tickId=0;
-    let elapsed=0;
-    let t0:number|undefined;
-    const total=times.reduce((a,b)=>a+b,0);
-    const tick=(t:number)=>{
-      t0 ??= t;
-      elapsed=(t-t0)/1000*speed;
-      if (!loop && elapsed>=total) {
-        setFrame(times.length-1);setPlay(false);return;
-      }
-      let ix=0, remaining=elapsed%total;
-      while (ix<times.length-1 && remaining>=times[ix]) remaining-=times[ix++];
-      setFrame(ix);
-      tickId=requestAnimationFrame(tick);
-    };
-    tickId=requestAnimationFrame(tick);
-    return ()=>cancelAnimationFrame(tickId);
-  },[play,times,loop,speed]);
+  useClock(play&&times.length>0,speed,elapsed=>{
+    setFrame(frameAt(times,elapsed,loop));
+    if(!loop&&elapsed>=times.reduce((a,b)=>a+b,0))setPlay(false);
+  });
   const index=frames?.length?Math.min(frame,frames.length-1):0;
   const chosen=frames?.[index];
   const original = chosen && source?.frames[chosen.source_index ?? index];

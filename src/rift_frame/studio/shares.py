@@ -31,9 +31,9 @@ PROJECT_FIELDS = ("name", "draft", "positions", "canvas_positions", "selected", 
                   "saved_templates", "canvas_draft", "pixel_draft", "postprocess", "cadence")
 IMAGE_ORIGIN = ("provider", "preset", "asset_role", "direction", "design", "source", "source_sha256", "framing")
 SOURCE_ORIGIN = ("provider", "direction", "action", "action_id", "branch", "name", "loop", "background",
-                 "derived_from", "tool", "master", "shared_recipe")
+                 "derived_from", "tool", "master", "keyframes", "shared_recipe")
 RECIPE_FIELDS = ("label", "name", "action", "direction", "seed", "background", "settings", "auto_pixels",
-                 "pixel_options", "loop", "master", "generation_reference", "identity_reference",
+                 "pixel_options", "loop", "master", "generation_reference", "identity_reference", "end_reference",
                  "prompt_version", "prompt_fields", "legacy_full_body", "reference_layout", "poses")
 
 
@@ -113,7 +113,9 @@ def freeze_recipe(spec, prompt):
         if key in result:
             result[key] = shared_image(result[key])
     if result.get("poses"):
-        result["poses"] = [pick(pose, ("frame", "path", "sha256")) for pose in result["poses"]]
+        result["poses"] = [pick(pose, ("frame", "at", "path", "sha256", "placement")) for pose in result["poses"]]
+    if result.get("end_reference"):
+        result["end_reference"] = pick(result["end_reference"], ("path", "sha256", "placement"))
     return {**result, "prompt": prompt, "final_prompt": prompt, "prompt_mode": "verbatim"}
 
 
@@ -202,8 +204,10 @@ def result_files(root, data):
             files[row["path"]] = row["sha256"]
         if master := origin.get("master"):
             files[master["path"]] = master["sha256"]
+        for row in origin.get("keyframes", ()):
+            files[row["path"]] = row["sha256"]
         if recipe := origin.get("shared_recipe"):
-            for key in ("master", "generation_reference", "identity_reference"):
+            for key in ("master", "generation_reference", "identity_reference", "end_reference"):
                 if row := recipe.get(key):
                     files[row["path"]] = row["sha256"]
             for row in recipe.get("poses", ()):

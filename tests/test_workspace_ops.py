@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import unittest
 
-from rift_frame.studio import references, workspace_ops as ops
+from rift_frame.studio import keyframes, references, workspace_ops as ops
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = json.loads((REPO / "tests/fixtures/workspace-cases.json").read_text(encoding="utf-8"))
@@ -42,6 +42,8 @@ RUN = {
     "dropAction": ops.drop_action,
     "actionFromRecipe": lambda recipe, id: ops.action_from_recipe(recipe, id=id),
     "withMotionSource": ops.with_motion_source,
+    "withKeyframes": ops.with_keyframes,
+    "middleFrames": keyframes.middle_frames,
     "ownReferences": ops.own_references,
     "followProject": ops.follow_project,
     "firstFrame": lambda p, node: references.first_frame({row["id"]: row for row in p["images"]}, p, node, p["figure_sizes"]),

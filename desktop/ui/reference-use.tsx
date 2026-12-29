@@ -14,7 +14,8 @@ export function sentImages(node:ActionNode,project:Project,direction:Direction) 
   const find=(id?:string|null)=>id?project.images.find(image=>image.id===id):undefined;
   const pin=isDirectionalMotion(node.common.action)?node.overrides[direction]?.view_id:node.view_id;
   return {view:find(pin)??directionImage(project,direction),
-    design:node.use_identity?find(node.common.identity_id||project.identity):undefined,own:ownReferences(node).length>0};
+    design:node.use_identity?find(node.common.identity_id||project.identity):undefined,
+    own:ownReferences(node).length>0};
 }
 
 export function SentReferences({node,project,direction,onChange}:{node:ActionNode;project:Project;direction:Direction;
@@ -27,7 +28,8 @@ export function SentReferences({node,project,direction,onChange}:{node:ActionNod
   return <div className="sent-references" data-own={own||undefined} data-testid="sent-references">
     {thumb(view,`${t('h3.view')} · ${direction}`)}{thumb(design,t('h3.identity'))}
     <small>{t(own?'reference.motionOwn':'reference.motionProject')}</small>
-    {own&&<Button size="sm" variant="outline" onClick={()=>onChange(current=>followProject(current))}>{t('reference.follow')}</Button>}
+    {own&&directionImage(project,direction)&&<Button size="sm" variant="outline"
+      onClick={()=>onChange(current=>followProject(current))}>{t('reference.follow')}</Button>}
     {frame&&frame.small.length>0&&<small className="sent-size" data-testid="first-frame-size">
       {t('reference.held',{height:frame.height,standard:frame.standard,directions:frame.small.join(' · ')})}</small>}
   </div>;

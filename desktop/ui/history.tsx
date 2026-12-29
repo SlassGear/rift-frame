@@ -32,6 +32,8 @@ export function FrozenDetails({project,value,onClose,nativeBlock,run}:{
         {[{name:t('h3.view'),ref:details.spec.generation_reference},{name:t('history.framedInput'),ref:details.direction_input},
           {name:t('h3.identity'),ref:details.spec.identity_reference}].map(({name,ref})=>
           ref&&<figure key={name}><img src={asset(project.id,ref.path)} alt=""/><figcaption>{name} · {ref.sha256.slice(0,12)}</figcaption></figure>)}
+        {details.keyframe_inputs?.map(row=><figure key={row.frame}><img src={asset(project.id,row.path)} alt=""/>
+          <figcaption>{t('keyframes.moment',{frame:row.frame+1,seconds:(row.frame/24).toFixed(2)})}</figcaption></figure>)}
       </div>
       <div className="frozen-values">
         {[[t('h3.seed'),details.spec.seed],[t('h3.steps'),details.spec.settings.steps],[t('h3.background'),details.spec.background||t('h3.colorAuto')]].map(([key,v])=>

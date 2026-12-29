@@ -4,6 +4,7 @@ A motion can pin its own picture, a task keeps the pictures it was started with,
 Each outlives a change of the project's references, so the app and the command line name what is left.
 """
 from .. import reference
+from . import keyframes
 
 DIRECTIONAL = ("walk", "run")
 FITS = ("canvas", "original")
@@ -28,11 +29,12 @@ def pinned(node, direction):
 
 def in_use(images, project, node, direction):
     """Digests of the direction picture and the design a new take of this motion would send, None without a direction."""
-    if direction not in project["masters"]:
+    if direction not in project["masters"] and (node["common"]["action"] in DIRECTIONAL or not pinned(node, direction)):
         return None
-    view = images.get(pinned(node, direction)) or original(images, project["masters"][direction])
+    view = images.get(pinned(node, direction)) or original(images, project["masters"].get(direction))
     design = images.get(node["common"].get("identity_id") or project["identity"]) if node.get("use_identity", True) else None
-    return (view or {}).get("sha256"), (design or {}).get("sha256"), (view or {}).get("fit") == "canvas"
+    return (view or {}).get("sha256"), (design or {}).get("sha256"), (view or {}).get("fit") == "canvas", [
+        (images.get(id) or {}).get("sha256") for id in keyframes.images(node)]
 
 
 RESTARTABLE = ("queued", "failed", "cancelled", "interrupted")
@@ -55,7 +57,11 @@ def small(height, standard):
 def direction_views(images, project, node):
     """The picture of every project direction as this motion would send it; all of them share one figure height."""
     chosen = node["common"]["action"] in DIRECTIONAL
-    return {d: view for d, id in project["masters"].items()
+    masters = dict(project["masters"])
+    if not chosen and node.get("view_id"):
+        # A special motion may start from its own picture in a direction the project has none for.
+        masters = {**{d: node["view_id"] for d in node["directions"]}, **masters}
+    return {d: view for d, id in masters.items()
             if (view := images.get(pinned(node, d) if chosen or d in node["directions"] else "") or original(images, id))}
 
 
@@ -93,11 +99,12 @@ def without_template(p, workspace, traits):
     identity = p.get("identity")
     return {**workspace, "global_prompt": prompt, "identity": None if identity in gone else identity,
             "masters": {d: id for d, id in p.get("masters").items() if (original(images, id) or {}).get("id") not in gone},
-            "action_nodes": [follow_project(node, gone) for node in workspace["action_nodes"]]}
+            "action_nodes": [keyframes.without(follow_project(node, gone), gone) for node in workspace["action_nodes"]]}
 
 
 def follow_project(node, images=None):
     """Drop the motion's own pictures (only those in `images`, when given), so it uses the project's again.
+    Middle and end pictures stay: the project has nothing to put in their place.
     desktop/ui/action-model.ts does the same to unsaved edits."""
     def free(row, key):
         return {**row, key: ""} if row.get(key) and (images is None or row[key] in images) else row

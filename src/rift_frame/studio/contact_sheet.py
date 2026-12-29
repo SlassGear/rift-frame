@@ -29,19 +29,45 @@ def build(paths, target, *, cell=192, columns=None, every=1):
     columns = min(columns or math.ceil(math.sqrt(len(shown) * 1.6)), len(shown))
     rows = math.ceil(len(shown) / columns)
     sheet = background((columns * cell, rows * (cell + LABEL)))
-    draw = ImageDraw.Draw(sheet)
     for place, index in enumerate(shown):
-        with Image.open(paths[index]) as image:
-            frame = image.convert("RGBA")
-        scale = cell / max(frame.size)
-        if scale >= 1:
-            size, method = tuple(side * int(scale) for side in frame.size), Image.Resampling.NEAREST
-        else:
-            size, method = tuple(max(1, round(side * scale)) for side in frame.size), Image.Resampling.LANCZOS
-        frame = frame.resize(size, method)
-        x, y = place % columns * cell, place // columns * (cell + LABEL)
-        sheet.paste(frame, (x + (cell - size[0]) // 2, y + LABEL + (cell - size[1]) // 2), frame)
-        draw.rectangle((x, y, x + cell - 1, y + LABEL - 1), fill=(24, 26, 32))
-        draw.text((x + 4, y + 1), str(index), fill=(240, 240, 240))
+        draw_cell(sheet, paths[index], place % columns, place // columns, cell, str(index))
     sheet.save(target)
     return shown
+
+
+def draw_cell(sheet, path, column, row, cell, label):
+    with Image.open(path) as image:
+        frame = image.convert("RGBA")
+    scale = cell / max(frame.size)
+    if scale >= 1:
+        size, method = tuple(side * int(scale) for side in frame.size), Image.Resampling.NEAREST
+    else:
+        size, method = tuple(max(1, round(side * scale)) for side in frame.size), Image.Resampling.LANCZOS
+    frame = frame.resize(size, method)
+    x, y, draw = column * cell, row * (cell + LABEL), ImageDraw.Draw(sheet)
+    sheet.paste(frame, (x + (cell - size[0]) // 2, y + LABEL + (cell - size[1]) // 2), frame)
+    draw.rectangle((x, y, x + cell - 1, y + LABEL - 1), fill=(24, 26, 32))
+    draw.text((x + 4, y + 1), label, fill=(240, 240, 240))
+
+
+def frame_at(durations, moment, *, loop):
+    """The frame shown at a moment; a clip that does not repeat holds its last one. desktop/ui/playback.ts does the same."""
+    total = sum(durations)
+    if moment >= total:
+        if not loop:
+            return len(durations) - 1
+        moment %= total
+    for index, length in enumerate(durations):
+        moment -= length
+        if moment < -1e-9:
+            return index
+    return len(durations) - 1
+
+
+def build_rows(rows, target, *, cell=192):
+    """`rows` holds (name, [(frame number, path)]) per version, all with the same number of columns."""
+    sheet = background((max(len(frames) for _, frames in rows) * cell, len(rows) * (cell + LABEL)))
+    for row, (name, frames) in enumerate(rows):
+        for column, (index, path) in enumerate(frames):
+            draw_cell(sheet, path, column, row, cell, f"{name} #{index}" if column == 0 else str(index))
+    sheet.save(target)

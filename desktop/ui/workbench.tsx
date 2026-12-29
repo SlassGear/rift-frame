@@ -3,7 +3,7 @@ import {useEffect, useRef, useState} from 'react';
 import {ArrowDownRightIcon, CopyIcon, FilmIcon, ImagesIcon, ListChecksIcon, PlusIcon, Trash2Icon} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogClose, DialogTrigger} from '@/components/ui/dialog';
-import {actionFromRecipe, addAction as withAction, dropAction, newAction, directionImage} from './action-model';
+import {actionFromRecipe, addAction as withAction, dropAction, motionImages, newAction, directionImage} from './action-model';
 import {Canvas, StatusPill, type CardFocus, type CardLink, type CardSpec} from './canvas';
 import {branchFor, branchSources, cadenceId, designId, exportId, exportPicks, firstActionId, pinRender, pixelId, pixelIssue, postId, rawChoice,
   renderGroup, renderOrder, exportSizes, takeGroup, taskActive} from './canvas-model';
@@ -12,6 +12,7 @@ import {InlinePreview, PlaybackProvider, PreviewContent} from './clip-preview';
 import {ExportCard, FinishingCard, SourceImport, useExportOptions} from './finishing';
 import {EditorDialog} from './editor-dialog';
 import {Blocked, blockTitle, type Block} from './blocked';
+import {CompareButton} from './version-compare';
 import {FrozenDetails, renderTitle, sourceTitle} from './history';
 import {useI18n} from './i18n';
 import {ReferenceCard} from './inputs';
@@ -32,11 +33,12 @@ const sharedPixel:PixelSettings={};
 const independentMotions=['idle-breathe','idle-look','idle-tail','dance','custom'] as const;
 
 // Stays clickable when blocked: the dialog then says why no motion can be added.
-function AddMotion({templates,block,offerWalk,add,fromVideo}:{
-  templates:ActionTemplate[];block?:Block;offerWalk:boolean;add:(kind:Motion,template?:ActionTemplate)=>void;fromVideo:()=>void;
+function AddMotion({templates,block,offerWalk,ready,add,fromVideo}:{
+  templates:ActionTemplate[];block?:Block;offerWalk:boolean;ready:boolean;add:(kind:Motion,template?:ActionTemplate)=>void;fromVideo:()=>void;
 }) {
   const {t,locale}=useI18n();
-  const offered:readonly Motion[]=offerWalk?['walk','run',...independentMotions]:['run',...independentMotions];
+  // Walk and run turn with the project's direction images; the other motions can start from a picture of their own.
+  const offered:readonly Motion[]=!ready?independentMotions:offerWalk?['walk','run',...independentMotions]:['run',...independentMotions];
   const [open,setOpen]=useState(false);
   // The fix jumps to another card, so the dialog closes first or it would cover that card.
   const fix=block?.fix&&{...block.fix,run:()=>{setOpen(false);block.fix!.run();}};
@@ -46,6 +48,7 @@ function AddMotion({templates,block,offerWalk,add,fromVideo}:{
     <EditorDialog title={t('action.new')} description={t('motionCard.addHelp')}>
       {block?<Blocked block={{...block,fix}} testId="add-motion-blocked"/>:
       <div className="motion-template-list">
+        {!ready&&<small className="field-hint" data-testid="add-motion-own">{t('action.ownPictureOnly')}</small>}
         {offered.map(kind=><DialogClose key={kind} asChild>
           <Button variant="outline" onClick={()=>add(kind)}>{t(`motion.${kind}`)}</Button>
         </DialogClose>)}
@@ -82,11 +85,10 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
   const global=workspace.global_prompt;
   const branches=branchSources(project,actions);
   const readyDirections=directions.filter(d=>!!project.masters[d]);
-  const canAdd=!!readyDirections.length&&actions.length<32;
-  const jumpTo=(id:string)=>setFocus(current=>({id,seq:(current?.seq??0)+1}));
-  const addBlock:Block|undefined=!readyDirections.length?{reason:{key:'board.needReference'},
-      fix:{label:t('board.toReferences'),run:()=>jumpTo(designId)}}
-    :actions.length>=32?{reason:{key:'board.motionLimit',values:{max:32}}}:undefined;
+  const ready=!!readyDirections.length;
+  const canAdd=actions.length<32;
+  const addBlock:Block|undefined=canAdd?undefined:{reason:{key:'board.motionLimit',values:{max:32}}};
+  const needsDirection=(kind:Motion)=>isDirectionalMotion(kind)&&!ready;
   const needsWalk=!actions.some(row=>row.common.action==='walk');
   const jump=(id:string)=>setFocus(current=>({id,seq:(current?.seq??0)+1}));
   const editCanvas=(edit:(value:CanvasDraft)=>CanvasDraft)=>update(current=>({...current,canvas_draft:edit(current.canvas_draft)}));
@@ -101,6 +103,7 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
   const sourceById=new Map(project.sources.map(source=>[source.id,source]));
   const addAction=(kind:Motion,template?:ActionTemplate,copy?:ActionNode,source?:MotionSource)=>{
     if(!canAdd)return;
+    if(needsDirection(kind)){jump(designId);return;}
     const node=copy?{...copy,id:uid(),name:t('action.copyName',{name:copy.name}).slice(0,80)}:
       newAction({id:uid(),kind,name:source?t('motionRef.cardName'):template?.name[locale]??t(`motion.${kind}`),
         ready:readyDirections,preferred:template?.direction??direction,defaults:state.h3_options.defaults,template,source});
@@ -132,6 +135,7 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
     if(!canAdd)return;
     const recipe=await run('h3.recipe',input) as EditableRecipe|undefined;
     if(!recipe)return;
+    if(needsDirection(recipe.draft.action)){jump(designId);return;}
     const node=actionFromRecipe(recipe,uid());
     update(current=>({...current,action_nodes:[...current.action_nodes,node]}));
     if(recipe.omitted_guides)onGuides(recipe.omitted_guides);
@@ -146,8 +150,7 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
     body:<ReferenceCard project={project} direction={direction} select={setDirection} name={workspace.name} busy={busy}
       onName={name=>update(current=>({...current,name}))} run={run} onPreset={onPreset}
       global={global} onGlobal={global_prompt=>update(current=>({...current,global_prompt}))}
-      drafts={actions.flatMap(a=>[a.view_id,a.common.identity_id,...Object.values(a.overrides).map(o=>o?.view_id)])
-        .filter((id):id is string=>!!id)} workspace={workspace} saved={saved}/>});
+      drafts={actions.flatMap(motionImages)} workspace={workspace} saved={saved}/>});
   // Only projects that use reference motion show its card; the "add motion" dialog and motion cards lead to it.
   if(project.reference_motions.length)card({id:motionRefsId,kind:'reference',title:t('motionRef.cardTitle'),position:{x:0,y:760},
     step:motionRefStep(project,actions),
@@ -159,8 +162,8 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
   let index=0;
   if(!actions.length){
     card({id:firstActionId,kind:'motion',title:t('board.motionTitle'),position:{x:382,y:0},
-      step:canAdd?{status:'todo'}:{status:'waiting',waitingFor:designId},
-      body:<div className="locked-card"><AddMotion templates={state.action_templates} block={addBlock} offerWalk add={addAction}
+      step:ready?{status:'todo'}:{status:'waiting',waitingFor:designId},
+      body:<div className="locked-card"><AddMotion templates={state.action_templates} block={addBlock} offerWalk ready={ready} add={addAction}
         fromVideo={()=>void addFromVideo()}/></div>});
     links.push({from:designId,to:firstActionId});
   }
@@ -175,11 +178,16 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
     const settings=current?{loop:current.provenance.loop??loop,...recipe,...overrides}:{loop,...recipe};
     const group=current&&takeGroup(current,actions);
     const groupRenders=group?project.renders.filter(r=>renderGroup(r,sourceById,actions)===group).sort(renderOrder):[];
+    const takes=group?sources.filter(source=>takeGroup(source,actions)===group):[];
+    const picked=picks.find(p=>p.group===group);
+    const pinTaken=(render:string|null)=>{if(group)editCanvas(value=>pinRender(value,project,actions,group,render));};
     if(action){
       const latest=sources[0];
-      const duplicate={run:canAdd?()=>addAction(action.common.action,undefined,action):undefined,block:addBlock};
+      const copyBlock:Block|undefined=addBlock??(needsDirection(action.common.action)?{reason:{key:'board.needReference'},
+        fix:{label:t('board.toReferences'),run:()=>jump(designId)}}:undefined);
+      const duplicate={run:copyBlock?undefined:()=>addAction(action.common.action,undefined,action),block:copyBlock};
       card({id,kind:'motion',title:action.name||t('action.newName'),position:{x:382,y},
-        menu:[{label:t('action.duplicate'),icon:<CopyIcon/>,run:()=>duplicate.run?.(),blocked:duplicate.run?undefined:blockTitle(t,addBlock)},
+        menu:[{label:t('action.duplicate'),icon:<CopyIcon/>,run:()=>duplicate.run?.(),blocked:duplicate.run?undefined:blockTitle(t,copyBlock)},
           {label:t('action.remove'),icon:<Trash2Icon/>,run:()=>removeAction(id),danger:true}],
         step:motionStep(action,project,state,global,sources,designId),
         body:<>
@@ -192,6 +200,8 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
           {latest&&<InlinePreview project={project} picked={'source:'+latest.id} player={id+'/motion'}>
             <Button size="icon-sm" variant="ghost" aria-label={t('history.process')} title={t('history.process')} onClick={()=>jump(pixelId(id))}><ArrowDownRightIcon/></Button>
           </InlinePreview>}
+          <CompareButton project={project} sources={takes} renders={groupRenders} usedSource={current?.id}
+            usedRender={(picked?.render??groupRenders[0])?.id} onSource={source=>pin(id,source)} onRender={pinTaken} first="source"/>
         </>});
       links.push({from:designId,to:id});
       if(action.motion_source&&project.reference_motions.some(row=>row.id===action.motion_source!.ref))
@@ -204,7 +214,7 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
         run:()=>void remove('source',sources.map(source=>source.id),'remove.cardConfirm',{name,count:sources.length})}],
       step:pixelStep(project,state,sources,current,settings,groupRenders,action?id:undefined),
       body:<FinishingCard project={project} state={state} branch={id} actions={actions} sources={sources} current={current} pinned={pinned}
-        renders={groupRenders} pick={picks.find(p=>p.group===group)} recipe={recipe} overrides={overrides}
+        renders={groupRenders} pick={picked} takes={takes} recipe={recipe} overrides={overrides}
         onRecipe={patch=>editCanvas(value=>({...value,recipes:{...value.recipes,[id]:{...value.recipes[id],...patch}}}))}
         onVersion={patch=>{if(!current)return;update(previous=>{
           const pixel_draft={...previous.pixel_draft};
@@ -212,7 +222,7 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
           else delete pixel_draft[current.id];
           return {...previous,pixel_draft};
         });}}
-        onPin={source=>pin(id,source)} onPinRender={render=>{if(group)editCanvas(value=>pinRender(value,project,actions,group,render));}}
+        onPin={source=>pin(id,source)} onPinRender={pinTaken}
         onUseRecipe={(source:Source)=>void useRecipe({source:source.id})} onH3Settings={onH3Settings}
         run={run} busy={busy} loop={loop}/>});
     if(action)links.push({from:id,to:pixelId(id)});
@@ -280,7 +290,7 @@ export function Workbench({project,state,workspace,update,queue,run,background,b
         </div>
       </Rail>
       <Canvas cards={cards} links={links} focus={focus} move={(id,position)=>void run('project.position',{id,...position,canvas:true})}
-        dark={dark} add={<AddMotion templates={state.action_templates} block={addBlock} offerWalk={needsWalk} add={addAction}
+        dark={dark} add={<AddMotion templates={state.action_templates} block={addBlock} offerWalk={needsWalk} ready={ready} add={addAction}
           fromVideo={()=>void addFromVideo()}/>} onImport={()=>setImporting(true)}
         tools={<RemovedButton project={project} run={run} busy={busy}/>}
         guide={<NextStep key={project.id} project={project} state={state} cards={cards} current={current} onJump={jump}

@@ -9,6 +9,7 @@ import {NativeSelect} from '@/components/ui/native-select';
 import {Textarea} from '@/components/ui/textarea';
 import {CadenceTags, ClipCadence} from './cadence';
 import {InlinePreview} from './clip-preview';
+import {CompareButton} from './version-compare';
 import {ProgressLine} from './setup-guide';
 import {Field, Need, openWhen} from './field';
 import {Blocked, blockTitle, type Block} from './blocked';
@@ -167,12 +168,14 @@ function MattePanel({project,state,source,branch,run,onImported}:{project:Projec
  * "Automatic" follows the newest; picking a specific version pins it until "Automatic" is picked again.
  */
 export function FinishingCard({project,state,branch,actions,sources,current,pinned,renders,pick,recipe,overrides,onRecipe,onVersion,
-  onPin,onPinRender,onUseRecipe,onH3Settings,run,busy,loop}:{
+  onPin,onPinRender,onUseRecipe,onH3Settings,run,busy,loop,takes}:{
   project:Project;state:State;branch:string;actions:ActionNode[];sources:Source[];current?:Source;pinned:boolean;
   renders:Render[];pick?:ExportPick;recipe:PixelRecipe;overrides:PixelSettings;
   onRecipe:(change:Partial<PixelRecipe>)=>void;onVersion:(change:Partial<PixelSettings>|null)=>void;
   onPin:(id:string|null)=>void;onPinRender:(id:string|null)=>void;onUseRecipe:(source:Source)=>void;onH3Settings:()=>void;
   run:Invoke;busy:boolean;loop:boolean;
+  /** Raw clips of the shown motion and direction: the versions worth comparing. */
+  takes:Source[];
 }) {
   const {t,locale}=useI18n();
   const [editing,setEditing]=useState(false);
@@ -276,6 +279,8 @@ export function FinishingCard({project,state,branch,actions,sources,current,pinn
       </Dialog>
     </div>
     <Blocked block={busy?undefined:block} testId="render-blocked"/>
+    <CompareButton project={project} sources={takes} renders={renders} usedSource={current?.id} usedRender={shown?.id}
+      onSource={onPin} onRender={onPinRender} first="render"/>
     {shown&&<>
       <Field label={t('board.renderVersion')} hint={t('board.renderHint')} action={<RemoveButton label={t('remove.renderVersion')}
           disabled={removing} title={`${t('remove.renderVersion')} · ${renderTitle(t,project,shown)}`}
