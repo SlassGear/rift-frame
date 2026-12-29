@@ -58,10 +58,10 @@ def verify_models(root, overrides=None):
 
 def download_models(root=None):
     """Download what is missing into the model folder of the SG tools, or into `root`, and return where everything is."""
-    from .studio.components import H3, kit_program  # Studio imports this module.
-    from libkakunouko import Kit
-    from . import __version__
-    with Kit(kit_program(), COMPONENTS, __version__) as kit:
+    from .studio import components as studio, resources  # Studio imports this module.
+    found = studio.Components(resources.default_home())
+    try:
+        kit = found.kit
         if root:
             kit.set_location("models", Path(root).expanduser())
         last = None
@@ -72,8 +72,10 @@ def download_models(root=None):
                 last = step["stage"], step.get("file")
                 print(step["stage"], step.get("file", ""), step["bytes_total"], "bytes", file=sys.stderr, flush=True)
 
-        kit.install(H3, progress)
-        return {row["id"]: row["path"] for row in kit.status(H3)}
+        kit.install(studio.H3, progress)
+        return {row["id"]: row["path"] for row in kit.status(studio.H3)}
+    finally:
+        found.close()
 
 
 def checkout(path, url, revision):

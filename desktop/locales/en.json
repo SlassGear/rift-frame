@@ -1308,5 +1308,8 @@
   "setup.offlineHint": "No network on this computer? Import an offline bundle below.",
   "h3Setup.changing": "Models or the runtime are being changed. H3 is checked again afterwards.",
   "h3Setup.componentsFailed": "Models and the runtime could not be checked.",
-  "update.appPrivacy": "Reads the signed version record, at most every 6 hours. Nothing about you or your projects is sent. Nothing is downloaded or installed until you click."
+  "update.appPrivacy": "Reads the signed version record, at most every 6 hours. Nothing about you or your projects is sent. Nothing is downloaded or installed until you click.",
+  "setup.chosenFiles": "Model files used from another place",
+  "setup.chosenFileGone": "This file is gone. Connect its disk, or stop using it to download the model.",
+  "setup.forgetFile": "Stop using this file"
 }

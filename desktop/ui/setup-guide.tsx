@@ -56,8 +56,27 @@ export function SetupGuide({state,run,notice,warn}:{state:State;run:Invoke;notic
         <LocalRuntime state={state} run={run} busy={phase==='preparing'||!state.models.selectable}/>
       </details>}
     </section>
+    <ChosenFiles state={state}/>
     <Components state={state} warn={warn}/>
   </>;
+}
+
+/** Weights used from another place. One that is gone blocks the download of its model until the choice is dropped. */
+function ChosenFiles({state}:{state:State}) {
+  const {t}=useI18n();
+  const {env,now}=useEnvironmentState(state);
+  const files=[{feature:'h3',files:state.models.files},...Object.entries(state.model_groups).map(([feature,group])=>({feature,files:group.files}))]
+    .flatMap(({feature,files})=>files.filter(file=>file.chosen).map(file=>({...file,feature})));
+  if(!files.length)return null;
+  return <section className="setup-group chosen-files" aria-labelledby="chosen-files-title">
+    <h4 id="chosen-files-title">{t('setup.chosenFiles')}</h4>
+    {files.map(file=><div key={file.id} className="runtime-path">
+      <span>{file.id}</span>
+      {file.path?<code title={file.path}>{file.path}</code>:<p role="alert" className="notice">{t('setup.chosenFileGone')}</p>}
+      <Button size="sm" variant="outline" disabled={!env||!!now?.task||!state.models.selectable} aria-label={`${t('setup.forgetFile')}: ${file.id}`}
+        onClick={()=>void env?.chooseModel(file.id,'',file.feature)}>{t('setup.forgetFile')}</Button>
+    </div>)}
+  </section>;
 }
 
 function SetupFeedback({feedback}:{feedback:SetupNotice}) {

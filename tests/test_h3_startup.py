@@ -148,7 +148,7 @@ class H3StartupTest(support.SmallComponents, unittest.TestCase):
             return {}
 
         real = studio.components.kit
-        fake = mock.Mock(wraps=real)
+        fake = mock.Mock(wraps=real, ended=False)
         fake.call.side_effect = lambda method, **given: call(method) if method == "locations.move" else real.call(method, **given)
         with mock.patch.object(studio.components, "_kit", fake):
             studio.kit_call("locations.move", {"kind": "models", "path": str(self.root / "new"), "own": True})

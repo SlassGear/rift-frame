@@ -1308,5 +1308,8 @@
   "setup.offlineHint": "这台电脑没有网络？可以在下面导入离线包。",
   "h3Setup.changing": "正在更改模型或运行环境，完成后会重新检查 H3。",
   "h3Setup.componentsFailed": "无法检查模型和运行环境。",
-  "update.appPrivacy": "读取带签名的版本信息，最多每 6 小时一次，不发送任何个人或项目信息。你点击之后才会下载和安装。"
+  "update.appPrivacy": "读取带签名的版本信息，最多每 6 小时一次，不发送任何个人或项目信息。你点击之后才会下载和安装。",
+  "setup.chosenFiles": "在其他位置选用的模型文件",
+  "setup.chosenFileGone": "找不到这个文件。请连接它所在的磁盘；不再使用它之后可以重新下载模型。",
+  "setup.forgetFile": "不再使用此文件"
 }

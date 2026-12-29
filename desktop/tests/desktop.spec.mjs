@@ -5,7 +5,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { once } from 'node:events';
-import { tmpdir, userInfo } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
@@ -1617,7 +1617,8 @@ test('a folder with weights becomes a model folder and a blocked Walk links to S
   const target=path.join(root,'project');
   const models=path.join(root,'actual models');
   const selected=path.join(root,'selected models');
-  await Promise.all([mkdir(target),placeWeights(models)]);
+  // The folder used until then is read further when it exists.
+  await Promise.all([mkdir(target),placeWeights(models),mkdir(path.join(homedir(),'Models/shared'),{recursive:true})]);
   await symlink(models,selected,process.platform==='win32'?'junction':'dir');
   await seedLibrary(profile);
   let app;
@@ -1710,6 +1711,8 @@ test('native ComfyUI needs the local weights even when a hosted H3 API is ready'
   for(const file of ['python','main.py','birefnet/birefnet/models/birefnet.py'])await writeFile(path.join(local,file),'');
   await writeFile(path.join(local,'runtime.json'),JSON.stringify({python:'python',comfy:'.',birefnet:'birefnet'}));
   await writeFile(path.join(workshop,'models.json'),JSON.stringify({root:models}));
+  // An empty folder could be the place of a disk that is not connected, and is not taken over.
+  await writeFile(path.join(models,'notes.txt'),'');
   await writeFile(path.join(workshop,'engine.json'),JSON.stringify({engine:'api',api_provider:'minimax'}));
   await writeFile(path.join(workshop,'api-keys.json'),JSON.stringify({minimax:'not-a-real-key'}));
   let app;
@@ -1943,6 +1946,37 @@ test('an offline bundle is reviewed first, and files of another version or with 
     await install.click();
     await expect(bundle.getByRole('alert')).toContainText(`${small.files[0].name} in the bundle is damaged.`);
     expect((await state(page)).model_groups['reference-motion'].files.map(row=>row.status)).toEqual(['missing','missing','missing']);
+  } finally {
+    await cleanupDesktop(app);
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
+test('a chosen model file that is gone can be dropped, so that the model can be downloaded',async({},testInfo)=>{
+  const root=await mkdtemp(path.join(tmpdir(),'rift-frame-chosen-file-'));
+  const profile=path.join(root,'profile'), file=path.join(root,'elsewhere.safetensors');
+  const lock=JSON.parse(await readFile(path.join(repo,'src/rift_frame/data/components.json'),'utf8'));
+  const small=lock.components.filter(row=>row.kind==='model').sort((a,b)=>a.files[0].size-b.files[0].size)[0];
+  await writeFile(file,'');
+  await truncate(file,small.files[0].size);
+  let app;
+  try {
+    await preset(profile);
+    app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:''});
+    const page=await app.firstWindow();
+    await page.getByRole('button',{name:'ComfyUI · Needs setup',exact:true}).click();
+    const settings=page.getByRole('dialog',{name:'Settings'});
+    const chosen=settings.getByRole('region',{name:'Model files used from another place',exact:true});
+    await expect(chosen).toHaveCount(0);
+    expect(await page.evaluate(([component,path])=>window.studio.kit(9999,'model.choose',{component,path},()=>{}),[small.id,file])).toMatchObject({result:{}});
+    await expect(chosen.getByTitle(file,{exact:true})).toBeVisible();
+    await rm(file);
+    await expect(chosen.getByRole('alert')).toContainText('This file is gone.');
+    await chosen.scrollIntoViewIfNeeded();
+    await page.screenshot({path:testInfo.outputPath('chosen-file.png'),animations:'disabled'});
+    await chosen.getByRole('button',{name:/^Stop using this file/}).click();
+    await expect(chosen).toHaveCount(0);
+    expect((await state(page)).model_groups['reference-motion'].files.find(row=>row.id===small.id).status).toBe('missing');
   } finally {
     await cleanupDesktop(app);
     await rm(root,{recursive:true,force:true,maxRetries:3});

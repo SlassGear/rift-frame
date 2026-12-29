@@ -9,7 +9,7 @@ Windows x64 下载 NSIS 的 `Rift-Frame-*-win-x64.exe`。Linux x64 下载 `Rift-
 Rift Frame 从 0.9.0 起使用新名字，0.8.0 及更早的版本叫 H3 Character Studio。
 
 - **数据**：Rift Frame 第一次启动时，如果数据目录里还没有 `Rift Frame` 文件夹，就把旧的 `H3 Character Studio` 文件夹整体改名过去（Windows 在 `%APPDATA%`，Linux 在 `~/.config`），偏好设置、模型目录设置和 tela 都随之保留，不用重新下载权重。只改名，不复制也不删除；最近项目、手选的运行环境和 ComfyUI 记录里指向旧文件夹的路径随之改到新位置，之后只用新文件夹，不再读旧位置。搬迁记录写在新文件夹的 `user-data-move.log`。
-- **GPU 运行包**：0.14.1 装好的运行包直接沿用，更早版本的运行包要在 **设置 → H3 生成** 里联网补齐或导入离线包。旧版本留在 `workshop/runtimes/` 和 `workshop/downloads/` 下的运行包和下载缓存不再使用，可以手动删除（Windows 在 `%APPDATA%\Rift Frame\workshop\`，Linux 在 `~/.config/Rift Frame/workshop/`）。仍在使用的那一份会列在 **占用与清理** 里，不要删。
+- **GPU 运行包**：0.14.1 装好的运行包直接沿用，更早版本的运行包要在 **设置 → H3 生成** 里联网补齐或导入离线包。旧版本留在 `workshop/runtimes/` 和 `workshop/downloads/` 下的运行包和下载缓存不再使用（0.14.1 已下载齐的运行包分卷例外，安装时直接用它们），可以手动删除（Windows 在 `%APPDATA%\Rift Frame\workshop\`，Linux 在 `~/.config/Rift Frame/workshop/`）。仍在使用的那一份会列在 **占用与清理** 里，不要删。
 - **旧版还开着时**：先关掉 H3 Character Studio 再启动 Rift Frame。旧版启动的 ComfyUI 有时会在旧版退出后继续运行，这时也不能搬：它会按旧路径继续写文件，Rift Frame 也认不出它，会再加载一份权重。检测到旧版或它的 ComfyUI 还在运行、或改名失败时，Rift Frame 说明原因后退出，两个位置都不动，下次启动再试。ComfyUI 还在时结束那个 python 进程（Windows 用任务管理器）或重启电脑即可；一直失败时可以自己把旧文件夹移到新位置。
 - **两个文件夹都在时**：用 `Rift Frame`，旧文件夹原样保留，可在确认不需要后自己删除。删除前先看新文件夹的 `workshop/runtimes`、`workshop/engines` 和 `workshop/tools` 是不是指向旧文件夹的链接（运行过改名前开发版的机器上会有，Windows 上是目录联接）；是的话先把旧文件夹里对应的目录移过来替换链接，否则删掉旧文件夹会让运行包或 tela 一起失效。
 - **Windows 安装**：安装包的应用标识随改名变了，Rift Frame 的安装程序认不出旧版，不会替换或卸载它，两者并存，开始菜单和桌面上的 H3 Character Studio 快捷方式也还在。确认 Rift Frame 能正常打开后，到 **设置 → 应用** 卸载 H3 Character Studio；卸载不会删除数据目录。固定到任务栏的旧图标要换成新的。
@@ -139,7 +139,7 @@ Studio 启动时向 `https://slassgear.com/downloads/h3-character-studio/latest.
 - **下载源**。默认自动：模型依次尝试 ModelScope、hf-mirror 和 Hugging Face；运行环境、tela 和 FFmpeg 发布在 GitHub，先走公共镜像 `gh-proxy.com`，最后直连 GitHub。镜像由第三方运营，能看到你的 IP 和下载的文件名。填了自定义地址就只用它，不再换源；模型镜像要兼容 Hugging Face。
 - **占用与清理**、**体检**。前者只能删除由 SG 工具安装、并且没有工具再需要的内容；后者检查显卡、磁盘、组件和网络，不改动任何内容。
 
-这些内容由 [kakunouko](https://github.com/SlassGear/kakunouko) 保管，所有 SG 工具共用：别的工具已经装好的权重和运行环境不会再下载一次，存放位置和下载源的设置也是共用的。每个文件的大小和 SHA-256 固定在 `src/rift_frame/data/components.json`，所有来源都按它校验。用户自己放好的权重，文件名和大小都对就直接使用，安装或修复时才读内容校验。0.14.1 及更早版本选过的模型文件夹、单个文件和下载源会在第一次启动时带过来，原文件不移动、不改名、不删除。
+这些内容由 [kakunouko](https://github.com/SlassGear/kakunouko) 保管，所有 SG 工具共用：别的工具已经装好的权重和运行环境不会再下载一次，存放位置和下载源的设置也是共用的。每个文件的大小和 SHA-256 固定在 `src/rift_frame/data/components.json`，所有来源都按它校验。用户自己放好的权重，文件名和大小都对就直接使用，安装或修复时才读内容校验。0.14.1 及更早版本选过的模型文件夹、单个文件和下载源会在第一次启动时带过来，原文件不移动、不改名、不删除。旧模型文件夹不存在或是空的（磁盘没有连接时就是这样），以后启动时再带；别的 SG 工具已经选好模型文件夹时，旧文件夹排在它后面，只用来读取；旧文件夹不能写入时，逐个选用里面的权重。在模型文件夹之外选用的文件列在同一页，文件不在了可以点 **不再使用此文件**，再重新下载。
 
 生成、处理或启动 H3 期间，修复、清理、搬动文件夹和直接使用离线包里的模型会先拒绝，等空闲后再试。
 

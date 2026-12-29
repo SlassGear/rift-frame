@@ -6,28 +6,33 @@ import os
 from pathlib import Path
 import shutil
 import threading
+import time
 
 from libkakunouko import Kit, KitError
 
-from .. import core, setup
-from . import install
+from .. import setup
+from . import earlier, install
 from .install import ffmpeg_tools, read_json
 
 RUNTIME, H3, TELA, TELA_RTX20, VIDEO_TOOLS = "runtime", "h3", "tela", "tela-rtx20", "video-tools"
 RUNTIME_PACK, TELA_PACK, TELA_LIBRARY, FFMPEG_PACK = "comfy-runtime-cu130", "tela", "tela-rtx20", "ffmpeg-lgpl"
 # A file that was there before is used at once; kakunouko hashes it before it installs or repairs the feature.
 USABLE = ("ready", "unverified")
+# Seconds before a start that failed is tried again. While another tool moves files each one waits for 5 s, and one
+# look at the app's state asks many times.
+PAUSE = 10
 
 
 def kit_program():
     """The kakunouko program: in `bin` beside `source` of an installed app, in desktop/kit of a checkout."""
+    root, name = Path(__file__).resolve().parents[3], "kakunouko.exe" if os.name == "nt" else "kakunouko"
+    if (root / "bin" / name).is_file():
+        return root / "bin" / name
     given = os.environ.get("RIFT_FRAME_KAKUNOUKO")
     if given:
         return Path(given)
-    root, name = Path(__file__).resolve().parents[3], "kakunouko.exe" if os.name == "nt" else "kakunouko"
-    for path in (root / "bin" / name, root / "desktop/kit" / name):
-        if path.is_file():
-            return path
+    if (root / "desktop/kit" / name).is_file():
+        return root / "desktop/kit" / name
     found = shutil.which("kakunouko")
     if found:
         return Path(found)
@@ -44,16 +49,27 @@ def problem_of(error):
     return {"key": "app.failed", "detail": str(error)}
 
 
+class Connection(Kit):
+    ended = False
+
+    def call(self, method, **options):
+        try:
+            return super().call(method, **options)
+        except KitError as error:
+            self.ended = self.ended or error.key == "kit.gone"
+            raise
+
+
 class Components:
     """The app's one connection to kakunouko, because moving a folder waits until nobody else uses it."""
 
     def __init__(self, home):
         self.home = Path(home)
-        self.brought_path = self.home / "brought-to-kakunouko.json"
         lock = setup.components()
         self.pinned = {row["id"]: row for row in lock["components"] if row["platform"] in ("any", install.platform_id())}
         self.features = {row["id"]: row["components"] for row in lock["features"]}
         self._kit, self._closed, self._opening = None, False, threading.Lock()
+        self.failure, self.failed_at = None, 0
 
     @property
     def kit(self):
@@ -61,20 +77,56 @@ class Components:
         with self._opening:
             if self._closed:
                 raise KitError("kit.gone", "Rift Frame is closing")
+            if self._kit and self._kit.ended:
+                self._kit.close()  # It died; the next one takes over.
+                self._kit = None
             if self._kit is None:
-                program = kit_program()
+                if self.failure and time.monotonic() - self.failed_at < PAUSE:
+                    raise KitError(self.failure.key, str(self.failure), self.failure.values)
                 try:
-                    kit = Kit(program, setup.COMPONENTS, install.RELEASE.lstrip("v"), os.environ.get("RIFT_FRAME_APP", ""))
-                except OSError as error:
-                    raise KitError("kit.gone", f"Could not start {program}: {error}") from error
-                try:
-                    self._bring(kit)
-                    self._find_other_places(kit)
-                except BaseException:
-                    kit.close()
+                    self._kit = self._start()
+                    self.failure = None
+                except KitError as error:
+                    self.failure, self.failed_at = error, time.monotonic()
                     raise
-                self._kit = kit
             return self._kit
+
+    def _start(self):
+        program = kit_program()
+        try:
+            kit = Connection(program, setup.COMPONENTS, install.RELEASE.lstrip("v"), os.environ.get("RIFT_FRAME_APP", ""))
+        except OSError as error:
+            raise KitError("kit.gone", f"Could not start {program}: {error}") from error
+        try:
+            earlier.Earlier(self.home, kit, self.pinned, self.features).bring()
+        except BaseException:
+            kit.close()
+            raise
+        return kit
+
+    def install(self, feature, progress=None, cancelled=None):
+        kit = self.kit
+        if feature == RUNTIME and not self.folder(RUNTIME, RUNTIME_PACK):
+            earlier.import_parts(self.home, kit, self.pinned[RUNTIME_PACK], progress, cancelled)
+        kit.install(feature, progress, cancelled)
+
+    def chosen(self, rows):
+        """The weights that are files the user or a tool chose, not those in their place below a model folder. When such
+        a file is gone while all folders are there, kakunouko waits for its disk."""
+        places = self.kit.locations()["models"]
+        connected, folders = all(place["connected"] for place in places), [Path(place["path"]) for place in places]
+        found = set()
+        for row in rows.values():
+            if row["kind"] != "model":
+                continue
+            if row["state"] == "offline":
+                other = connected
+            else:
+                name = self.pinned[row["id"]]["path"]
+                other = bool(row.get("path")) and Path(row["path"]) not in [folder / name for folder in folders]
+            if other:
+                found.add(row["id"])
+        return found
 
     def close(self):
         """Ends running downloads; they go on next time."""
@@ -101,88 +153,6 @@ class Components:
         except KitError:
             return sum(file["size"] for ident in self.features[feature] for file in self.pinned[ident]["files"])
 
-    # ------------------------------------------------ what versions before kakunouko left
-
-    def _bring(self, kit):
-        """Take over what this app was given and installed before kakunouko, each of it once. Nothing is moved."""
-        try:
-            done = read_json(self.brought_path)
-        except (OSError, ValueError):
-            done = []
-        before = len(done)
-
-        def once(key, action):
-            """`action` returns False when it could not be done now, e.g. because a disk is not connected; it is tried
-            again next time."""
-            if key not in done and action():
-                done.append(key)
-
-        for name, component in ((f"runtimes/h3-runtime-v0.14.1-{install.platform_id()}-cu130", RUNTIME_PACK),
-                                ("engines/tela-v0.5.26", TELA_PACK), ("engines/ffmpeg-n8.1.4-18-g22b33bc196", FFMPEG_PACK)):
-            folder = self.home / name
-            if folder.is_dir():
-                once(str(folder), lambda: kit.adopt(component, folder))
-
-        old = self.home / "models.json"
-        stored = read_json(old) if old.is_file() else {}
-        root = stored.get("selected_root") or stored.get("root")
-        if root:
-            once(root, lambda: self._use_model_folder(kit, Path(root).expanduser().absolute()))
-        for ident, path in stored.get("reference_files", {}).items():
-            if ident in self.pinned:
-                once(f"{ident}={path}", lambda: self._use_file(kit, ident, Path(path).expanduser()))
-
-        sources = self.home / "download-sources.json"
-        if sources.is_file():
-            once(str(sources), lambda: self._use_mirrors(kit, read_json(sources)))
-        if len(done) > before:
-            core.write_json(self.brought_path, done)
-
-    @staticmethod
-    def _use_model_folder(kit, folder):
-        if folder == Path(kit.locations()["models"][0]["path"]):
-            return True
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            return False
-        kit.set_location("models", folder)
-        return True
-
-    @staticmethod
-    def _use_file(kit, ident, path):
-        if not path.is_file():
-            return False
-        try:
-            kit.choose_model(ident, path)
-        except KitError:
-            pass  # Another file than this version needs; the page offers to download or choose it.
-        return True
-
-    @staticmethod
-    def _use_mirrors(kit, stored):
-        models, packs, current = stored.get("models") or "", stored.get("runtime") or "", kit.mirrors()
-        if "schema_version" not in stored and "modelscope.cn" in models:
-            models = ""  # Up to 0.12.0 this was a preset with a fallback, not an address the user insists on.
-        wanted = {"models": current.get("models") or models, "packs": current.get("packs") or packs}
-        if any(wanted.values()):
-            kit.set_mirrors(**wanted)
-        return True
-
-    def _find_other_places(self, kit):
-        """Use models that other tools keep under another name in the same folders, instead of downloading them again."""
-        missing = {row["id"] for feature in self.features for row in kit.status(feature)
-                   if row["kind"] == "model" and row["state"] == "missing"}
-        folders = [Path(row["path"]) for row in kit.locations()["models"] if row["connected"]] if missing else []
-        for ident in missing:
-            row = self.pinned[ident]
-            file, name = row["files"][0], row["path"].rpartition("/")[2]
-            for folder in folders:
-                place = folder / "custom" / file["sha256"] / name
-                if place.is_file() and place.stat().st_size == file["size"]:
-                    kit.choose_model(ident, place)
-                    break
-
 
 class Models:
     """The weights as the app sees them. A file with the right size counts; kakunouko hashes it when it installs."""
@@ -196,13 +166,15 @@ class Models:
         """The weights of one feature; when kakunouko does not answer all are missing and the problem says why."""
         try:
             rows, problem = self.components.rows(feature), None
+            chosen = self.components.chosen(rows)
         except KitError as error:
-            rows, problem = {}, problem_of(error)
+            rows, chosen, problem = {}, set(), problem_of(error)
         files = []
         for ident in self.components.features[feature]:
             pinned, row = self.components.pinned[ident], rows.get(ident, {})
             files.append(dict(id=ident, path=row.get("path"), status=self.STATUS.get(row.get("state"), "missing"),
-                              size=pinned["files"][0]["size"], subdir=pinned["path"].partition("/")[0]))
+                              size=pinned["files"][0]["size"], subdir=pinned["path"].partition("/")[0],
+                              chosen=ident in chosen))
         return files, problem
 
     def inspect(self):

@@ -763,7 +763,10 @@ class Studio:
 
     def kit_call(self, method, params, progress=None, cancelled=None):
         """One call to kakunouko from the page for models and components, or from a command."""
-        call = lambda: self.components.kit.call(method, progress=progress, cancelled=cancelled, **params)  # noqa: E731
+        if method == "install":
+            call = lambda: self.components.install(params["feature"], progress, cancelled)  # noqa: E731
+        else:
+            call = lambda: self.components.kit.call(method, progress=progress, cancelled=cancelled, **params)  # noqa: E731
         if method in KIT_REPLACES or (method == "bundle.import" and params.get("reference")):
             with self.at_rest():
                 if method in KIT_CLOSES and self.runtime.running():

@@ -690,6 +690,8 @@ summary {color:var(--foreground); font-size:.84rem; font-weight:580}
 .settings-body p:not(.environment p) {color:var(--muted-ink); font-size:.88rem; line-height:1.45; margin:4px 0 8px}
 .settings-body code:not(.environment code) {color:var(--foreground); font-size:.77rem; overflow-wrap:anywhere}
 .runtime-path code {display:block}
+.chosen-files {margin-top:12px}
+.chosen-files>div {display:grid; justify-items:start; gap:4px; padding:7px 0}
 .environment {margin-top:12px}
 .settings-body ul:not(.environment ul) {padding:0; margin:6px 0}
 .settings-body li:not(.environment li) {display:flex; justify-content:space-between; gap:8px; border-top:1px solid var(--border); padding:5px 0; font:.76rem var(--font-mono)}

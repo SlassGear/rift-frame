@@ -249,6 +249,16 @@ def bundle(args, session):
 
 def kakunouko(args):
     """Hand the rest of the line to the program that keeps models and packs, for this app's components."""
+    if ("bundle", "create") in zip(args.arguments, args.arguments[1:]):
+        raise Notice("cli.usage", "Use `setup bundle FOLDER --create`: it also puts the licenses into the bundle")
+    # What an earlier version installed must be known to it, before it moves, removes or downloads anything.
+    found = components.Components(resources.default_home())
+    try:
+        found.kit
+    except KitError as error:
+        print(f"Earlier files were not taken over: {error}", file=sys.stderr)
+    finally:
+        found.close()  # The program may need to be the only one.
     try:
         program = str(components.kit_program())
     except KitError as error:
