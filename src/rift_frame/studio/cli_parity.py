@@ -97,7 +97,7 @@ WORKER = {
     "setup.sources": CliCommand("setup sources", {"models": "models", "runtime": "runtime"}),
     "setup.cancel": CliCommand(("setup online", "setup models", "setup pack", "setup bundle")),  # Ctrl+C
     "engine.select": CliCommand("engine set", {"engine": "engine", "vram_budget": "vram", "ram_budget": "ram", "spark": "spark",
-                                               "api_provider": "provider", "api_publish": "publish_pictures"}),
+                                               "api_provider": "provider", "api_address": "address", "api_publish": "publish_pictures"}),
     "tela.install": CliCommand("engine install-tela"),
     "api.key": CliCommand("engine api-key", {"provider": "provider", "key": "=stdin or the environment, never an argument"}),
     "api.tools": CliCommand("engine api-tools"),

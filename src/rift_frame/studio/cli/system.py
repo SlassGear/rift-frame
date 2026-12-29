@@ -237,7 +237,7 @@ def show_engine(args, session):
 
 def set_engine(args, session):
     names = {"engine": "engine", "vram_budget": "vram", "ram_budget": "ram", "spark": "spark", "api_provider": "provider",
-             "api_publish": "publish_pictures"}
+             "api_address": "address", "api_publish": "publish_pictures"}
     given = {name: getattr(args, dest) for name, dest in names.items() if getattr(args, dest) is not None}
     if not given:
         raise ValueError("Give at least one setting to change")
@@ -390,6 +390,8 @@ def add_commands(sub):
                    help="tela: memory limit; auto uses 8gb on computers with less than 20 GB of memory")
     switch(q, "spark", "tela: faster sparse attention, less close to ComfyUI")
     q.add_argument("--provider", choices=tuple(h3_api.PROVIDERS), help="api: which service")
+    q.add_argument("--address", metavar="URL", help="api: where the custom service listens; it speaks MiniMax's V2 API and "
+                   f"runs on this computer (default: {install.API_ADDRESS})")
     switch(q, "publish-pictures", "api: agree that this service's uploads are publicly readable; ask the user first")
     command(g, "install-tela", install_tela, "Download and install the tela engine", "engine install-tela", project=False)
     q = command(g, "api-key", api_key, "Store the key of a hosted service",

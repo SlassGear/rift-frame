@@ -729,14 +729,23 @@ def h3_tela(pack, choice, models, root, attempt, spec, *, cancelled, progress, c
                       extra=dict(engine="tela", engine_version=pack.version))
 
 
-def h3_api(pack, provider, keys, root, attempt, spec, *, cancelled, progress, closing=lambda: False, send_gate=nullcontext):
+def h3_api(pack, provider, keys, root, attempt, spec, *, cancelled, progress, closing=lambda: False, send_gate=nullcontext,
+           address=None):
     """Render with a hosted H3 service. The request is sent once; a restarted task only asks for its result."""
     from . import h3_api as api
     from ..reference import prepare_reference
     job, target, request_file = attempt / "job.json", attempt / "api", attempt / "api-request.json"
     state = read_json(job) if job.exists() else None
     provider = state["provider"] if state else provider
-    service, key = api.PROVIDERS[provider], keys.get(provider)
+    sent = bool(state and state.get("submission_attempts"))
+    if sent:
+        address = state.get("address")  # the service that took the task answers for it, wherever new ones go
+    try:
+        service, key = api.service_at(provider, address), keys.get(provider)
+    except Notice as error:
+        if not sent:
+            raise
+        raise PendingSubmission(f"The task record names no usable service address ({error})") from error
 
     def save():
         core.write_json(job, state)
@@ -765,9 +774,9 @@ def h3_api(pack, provider, keys, root, attempt, spec, *, cancelled, progress, cl
     if (target / "raw.json").is_file():
         return result()
     if not key:
-        raise (PendingSubmission if state and state.get("submission_attempts") else ValueError)(
+        raise (PendingSubmission if sent else ValueError)(
             "The API key for this H3 service is missing; enter it in Settings")
-    if not (state and state.get("submission_attempts")):
+    if not sent:
         blocked = api.unsupported(provider, spec)
         if blocked:
             raise Notice("h3.apiUnsupported", f"This H3 service cannot use {blocked}", {"setting": blocked})
@@ -793,6 +802,8 @@ def h3_api(pack, provider, keys, root, attempt, spec, *, cancelled, progress, cl
                      submission_attempts=0, seconds=seconds, background=frozen["background"],
                      master_sha256=frozen["reference"]["sha256"], approved_master_sha256=spec["master"]["sha256"],
                      prompt_sha256=core.digest(attempt / "prompt.txt"), **keyframes.sent_digests(frozen))
+        if provider == "custom":
+            state["address"] = service.base
         if frozen["layout"]:
             state["direction_input_sha256"] = core.digest(frozen["upload"])
             state["reference_layout"] = frozen["layout"]
@@ -820,6 +831,8 @@ def h3_api(pack, provider, keys, root, attempt, spec, *, cancelled, progress, cl
             finished()  # stopped before anything was sent
             raise
         except (*api.NETWORK, ValueError) as error:
+            if api.never_connected(error):
+                state.update(submission_attempts=0, status="prepared")
             if not state["submission_attempts"]:
                 finished()
                 raise Notice("api.unreachable", f"Could not reach the H3 service: {error}",

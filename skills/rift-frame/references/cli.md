@@ -124,7 +124,7 @@ Applied after the palette, to previews and exports only. Off by default.
 | `setup runtime` | Local runtime | Not in the packaged app |
 | `setup pack` | GPU runtime | |
 | `setup bundle` | Offline bundle | Only inspects without `--install` |
-| `engine show`, `engine set` | Engine | `api` may cost money |
+| `engine show`, `engine set` | Engine | `api` may cost money; `--address` is for `--provider custom` |
 | `engine install-tela`, `engine api-tools` | Install | |
 | `engine api-key` | API key | The user runs this one |
 | `native open` | Open native ComfyUI | Runs until stopped; needs the local runtime and weights with any engine |

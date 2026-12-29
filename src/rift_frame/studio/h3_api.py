@@ -1,8 +1,9 @@
 """H3 rendered by a hosted API with the user's own key, instead of local weights.
 
-Two services answer to the same small interface: MiniMax's own V2 API takes the pictures inside the request and
-pins both ends of a loop; ModelScope's API-Inference takes one first frame, and only as a public modelscope.cn
-address, so the picture is published in a temporary repository of the key's account until the clip is finished.
+The services answer to the same small interface. MiniMax's own V2 API, or a program on this computer that speaks it,
+takes the pictures inside the request and pins both ends of a loop. ModelScope's API-Inference takes one first frame,
+and only as a public modelscope.cn address, so the picture is published in a temporary repository of the key's account
+until the clip is finished.
 
 A request costs the user money or credits. It is sent once: job.json records the attempt before the request leaves,
 and a task whose answer was lost is reported as unknown rather than sent again.
@@ -23,7 +24,7 @@ import urllib.request
 import uuid
 
 from .. import core
-from .install import ffmpeg_tools, read_json
+from .install import API_ADDRESS, LOOPBACK, ffmpeg_tools, local_address, read_json
 from .messages import Notice, Progress
 
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -51,7 +52,23 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # urllib would repeat the key to the new address
 
 
-_opener = urllib.request.build_opener(_NoRedirect)
+class _Proxies(urllib.request.ProxyHandler):
+    """The system's proxies, except for this computer: a proxy elsewhere would look for the service on itself."""
+
+    def proxy_open(self, req, proxy, type):
+        if urllib.parse.urlsplit("//" + req.host).hostname in LOOPBACK:
+            return None
+        return super().proxy_open(req, proxy, type)
+
+
+_opener = urllib.request.build_opener(_NoRedirect, _Proxies)
+# A signed video address may redirect, and is asked for without the key.
+_downloader = urllib.request.build_opener(_Proxies)
+
+
+def never_connected(error):
+    """Nobody listened at the address, so the request cannot have arrived."""
+    return isinstance(error, urllib.error.URLError) and isinstance(error.reason, ConnectionRefusedError)
 
 
 def error_text(body):
@@ -119,6 +136,11 @@ class MiniMax:
         pass
 
 
+class Custom(MiniMax):
+    """A service on this computer that speaks MiniMax's V2 API, at the address the user gave."""
+    durations = tuple(range(3, 16))
+
+
 class ModelScope:
     anchor_end = False
     end_reference = False
@@ -183,7 +205,13 @@ PROVIDERS = {
     "minimax": MiniMax("https://api.minimax.cn"),
     "minimax-global": MiniMax("https://api.minimax.io"),
     "modelscope": ModelScope(),
+    "custom": Custom(API_ADDRESS),
 }
+
+
+def service_at(provider, address=None):
+    """The service, for the custom one at this address. It is checked again: a task record may come from elsewhere."""
+    return Custom(local_address(address)) if provider == "custom" else PROVIDERS[provider]
 
 
 class ApiKeys:
@@ -292,7 +320,7 @@ def fetch_video(url, path, stopped):
     part = path.with_name(path.name + ".part")
     size = 0
     # A signed address: the key is not sent.
-    with urllib.request.urlopen(url, timeout=60) as response, part.open("wb") as stream:
+    with _downloader.open(url, timeout=60) as response, part.open("wb") as stream:
         expected = response.headers.get("Content-Length")
         while block := response.read(1024**2):
             stopped()
