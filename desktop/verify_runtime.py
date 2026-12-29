@@ -6,9 +6,12 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+
+import libkakunouko
 
 
 def run(new):
@@ -39,8 +42,14 @@ def run(new):
                 version = subprocess.check_output([layout.python, "-I", "-B", "-c",
                     "import torch, torchvision, pymatting; assert torch.version.cuda.startswith('13.'); print(torch.__version__)"], text=True).strip()
                 tests = Path(__file__).resolve().parents[1] / "tests"
+                # The tests import the worker and with it the client of kakunouko, which the pack does not have. Only
+                # that one is lent: everything else must come from the pack.
+                client = home / "client"
+                shutil.copytree(Path(libkakunouko.__file__).parent, client / "libkakunouko")
+                env = runtime.env_for(home / "app", implementation)
+                env["PYTHONPATH"] = os.pathsep.join(filter(None, (env.get("PYTHONPATH"), str(client))))
                 subprocess.run([layout.python, "-B", "-m", "unittest", "discover", "-s", str(tests),
-                                "-p", "test_edge_finish.py", "-q"], check=True, env=runtime.env_for(home / "app", implementation))
+                                "-p", "test_edge_finish.py", "-q"], check=True, env=env)
                 state = service.ensure(cpu=True)
                 nodes = generation.request(state["url"], "/object_info")
                 assert {"MiniMaxH3ImageToVideo", "RiftFrameRawFrames", "RiftFrameReference"} <= nodes.keys()
@@ -49,7 +58,7 @@ def run(new):
             finally:
                 service.close()
             # Other tools use the same folder, so running it must leave it as it was.
-            state = found.kit.status(components.RUNTIME)["components"][0]
+            state = found.rows(components.RUNTIME)[components.RUNTIME_PACK]
             assert state["state"] == "ready", state
             print(json.dumps({"scope": "CPU-only runtime install, edge finishing and launch, no model downloads or GPU inference",
                               "platform": install.platform_id(), "torch": version, "node_count": len(nodes)}))
