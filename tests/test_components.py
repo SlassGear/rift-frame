@@ -511,6 +511,208 @@ class EarlierVersionTests(ComponentsCase):
         away.rename(disk)
         self.assertTrue(app.models.inspect()["ready"])
 
+    def test_a_file_behind_a_link_or_mount_point_whose_disk_is_away_is_waited_for(self):
+        row = setup.models()[0]
+        custom = self.shared_models / "custom"
+        real = earlier.device
+        for way in ("link", "mount point"):
+            if way == "link" and os.name == "nt":
+                continue
+            with self.subTest(way):
+                disk = self.root / f"disk {way}"
+                place = disk if way == "link" else custom
+                self.placed(place / row["sha256"], row)
+                if way == "link":
+                    custom.parent.mkdir(parents=True, exist_ok=True)
+                    custom.symlink_to(disk, target_is_directory=True)
+                (self.shared_models / "other.txt").write_text("the folder itself is there")
+                other_disk = mock.patch.object(earlier, "device", side_effect=lambda path: (
+                    -1 if Path(path).is_relative_to(custom) else real(path)))
+                with other_disk:
+                    found = self.connect()
+                    self.assertEqual(self.file(found, row)["status"], "found")
+                    found.close()
+                    away = place.rename(self.root / f"away {way}")
+                    if way == "mount point":
+                        custom.mkdir()
+                    app = self.studio()
+                    self.serve(app.components.kit)
+                    self.assertEqual(self.file(app.components, row)["status"], "unreadable")
+                    with self.assertRaises(KitError) as caught:
+                        app.kit_call("install", {"feature": "h3"})
+                    self.assertEqual((caught.exception.key, self.asked), ("location.offline", []))
+                    app.close()
+                    # A record without the answer is not forgotten either.
+                    memory = install.read_json(self.home / "chosen-models.json")
+                    del memory["chosen"][row["id"]]["same_disk"]
+                    core.write_json(self.home / "chosen-models.json", memory)
+                    found = self.connect()
+                    self.assertEqual(self.file(found, row)["status"], "unreadable")
+                    if way == "mount point":
+                        custom.rmdir()
+                    away.rename(place)
+                    self.assertEqual(self.file(found, row)["status"], "found")
+                    found.kit.choose_model(row["id"])
+                    found.close()
+                custom.unlink() if way == "link" else None
+                (self.home / "chosen-models.json").unlink()
+
+    def test_a_mount_point_with_only_what_systems_leave_there_is_not_the_disk(self):
+        folder = self.root / "mounted"
+        for name in (".Trash-1000", "lost+found", "desktop.ini", "Thumbs.db", "System Volume Information", "$RECYCLE.BIN"):
+            (folder / name).mkdir(parents=True)
+        with mock.patch.object(earlier, "EMPTY_MAY_BE_AWAY", True):
+            self.assertFalse(earlier.there(folder))
+            (folder / "vae").mkdir()
+            self.assertTrue(earlier.there(folder))
+
+    def refused(self, app, key):
+        with self.assertRaises(KitError) as caught:
+            app.kit_call("install", {"feature": "h3"})
+        self.assertEqual((caught.exception.key, self.asked), (key, []))
+
+    def test_an_earlier_model_folder_whose_disk_is_away_is_named_and_waited_for(self):
+        old = self.root / "old disk/models"
+        for way in ("missing", "empty mount point"):
+            if way != "missing" and os.name == "nt":
+                continue
+            with self.subTest(way):
+                old.mkdir(parents=True) if way != "missing" else None
+                self.home.mkdir(exist_ok=True)
+                self.chosen_before(old)
+                app = self.studio()
+                self.serve(app.components.kit)
+                summary = app.models.inspect()
+                self.assertEqual({file["status"] for file in summary["files"]}, {"unreadable"})
+                self.assertEqual(app.model_issue(summary), {"key": "h3Setup.modelFolderAway", "values": {"folder": str(old)}})
+                rows = app.kit_call("status", {"feature": "h3"})
+                self.assertEqual({(row["state"], row["download_bytes"]) for row in rows}, {("offline", 0)})
+                for method, params in (("repair", {"feature": "h3"}), ("bundle.create", {"folder": str(self.root / "b"), "features": []})):
+                    with self.assertRaises(KitError) as caught:
+                        app.kit_call(method, params)
+                    self.assertEqual(caught.exception.key, "location.offline")
+                self.refused(app, "location.offline")
+                app.kit_call("install", {"feature": "video-tools"})  # Only its models wait.
+                self.asked.clear()
+                # The disk is connected while the app is open.
+                self.weights(old)
+                self.assertTrue(app.models.inspect()["ready"])
+                app.kit_call("install", {"feature": "h3"})
+                self.assertEqual((self.asked, self.model_folders(app.components)[0]), ([], old))
+                app.close()
+                old.rename(self.root / f"done {way}")
+                (self.home / "brought-to-kakunouko.json").unlink()
+                core.write_json(self.user / "slassgear/settings.json", {"schema_version": 1})
+
+    def test_an_earlier_model_folder_is_used_once_another_tool_has_moved_its_files(self):
+        old = self.root / "previously chosen"
+        self.weights(old)
+        self.chosen_before(old)
+        end = self.another_tool_moves()
+        for weights in setup.models():
+            (self.shared_models / weights["path"]).unlink()
+        with mock.patch.object(earlier, "WAIT", 0.5), mock.patch.object(earlier, "PAUSE", 0), mock.patch("sys.stderr"):
+            app = self.studio()
+            self.serve(app.components.kit)
+            self.assertEqual(app.model_issue(app.models.inspect())["key"], "h3Setup.modelFolderBusy")
+            self.refused(app, "store.busy")
+            end()
+            self.assertTrue(app.models.inspect()["ready"])
+        self.assertEqual(self.asked, [])
+
+    def test_another_model_folder_ends_the_wait_for_the_earlier_one(self):
+        old, new = self.root / "deleted", self.root / "new"
+        self.home.mkdir()
+        self.chosen_before(old)
+        app = self.studio()
+        self.serve(app.components.kit)
+        self.refused(app, "location.offline")
+        app.kit_call("locations.set", {"kind": "models", "path": str(new), "keep": True})
+        summary = app.models.inspect()
+        self.assertEqual((app.model_issue(summary)["key"], summary["waiting"]), ("h3Setup.modelsMissing", None))
+        app.close()
+        app = self.studio()
+        self.serve(app.components.kit)
+        self.assertEqual({file["status"] for file in app.models.inspect()["files"]}, {"missing"})
+        app.kit_call("install", {"feature": "h3"})
+        self.assertTrue(all(Path(file["path"]).is_relative_to(new) for file in app.models.inspect()["files"]))
+
+    def test_commands_wait_for_an_earlier_model_folder_as_well(self):
+        old, new = self.root / "deleted", self.root / "new"
+        self.home.mkdir()
+        self.chosen_before(old)
+        found = self.connect()
+        self.serve(found.kit)
+        found.close()
+        with mock.patch.object(system.resources, "default_home", return_value=self.home), mock.patch("sys.stderr"):
+            with self.assertRaises(Notice) as caught:
+                setup.download_models()
+            self.assertEqual((caught.exception.key, caught.exception.values), ("location.offline", {"folder": str(old)}))
+            for arguments in (["install"], ["--json", "install", "h3"], ["repair", "h3"]):
+                with mock.patch.object(system.subprocess, "call") as program, self.assertRaises(Notice) as caught:
+                    system.kakunouko(argparse.Namespace(arguments=arguments))
+                self.assertEqual(caught.exception.key, "location.offline")
+                program.assert_not_called()
+            self.assertEqual(self.asked, [])
+            paths = setup.download_models(new)
+            self.assertTrue(all(Path(path).is_relative_to(new) for path in paths.values()))
+
+    def test_the_folder_command_ends_the_wait_as_well(self):
+        self.home.mkdir()
+        self.chosen_before(self.root / "deleted")
+        with mock.patch.object(system.resources, "default_home", return_value=self.home):
+            system.kakunouko(argparse.Namespace(arguments=["--json", "locations", "set", "models", str(self.root / "new")]))
+        self.assertIsNone(components.Models(self.connect()).inspect()["waiting"])
+
+    def test_a_default_folder_that_nobody_chose_is_not_waited_for(self):
+        self.home.mkdir()
+        core.write_json(self.home / "models.json", {"root": str(self.shared_models), "reference_files": {}})
+        summary = components.Models(self.connect()).inspect()
+        self.assertEqual((summary["waiting"], {file["status"] for file in summary["files"]}), (None, {"missing"}))
+
+    def test_an_old_folder_that_turns_up_late_is_read_while_the_disk_of_the_first_one_is_away(self):
+        disk, old = self.root / "disk", self.root / "previously chosen"
+        self.weights(disk / "models")
+        self.home.mkdir()
+        self.chosen_before(old)
+        found = self.connect()
+        found.kit.set_location("models", disk / "models")
+        found.close()
+        disk.rename(self.root / "away")
+        self.weights(old)
+        found = self.connect()
+        self.assertTrue(components.Models(found).inspect()["ready"])
+        self.assertEqual(self.model_folders(found)[0], disk / "models")
+
+    def test_a_runtime_whose_disk_is_away_is_not_called_missing(self):
+        disk = self.root / "disk"
+        app = self.studio()
+        self.serve(app.components.kit)
+        self.assertFalse(app.pack.away())
+        app.kit_call("locations.set", {"kind": "components", "path": str(disk / "packs"), "keep": True})
+        app.kit_call("install", {"feature": "runtime"})
+        disk.rename(self.root / "away")
+        self.assertTrue(app.pack.away())
+        with mock.patch.object(type(app.runtime.locations), "allows_local", False, create=True):
+            self.assertEqual(app.runtime_issue(None), {"key": "h3Setup.runtimeAway"})
+
+    def test_a_damaged_record_of_choices_hides_nothing(self):
+        row = setup.models()[0]
+        for damaged in ({"chosen": {row["id"]: "x"}, "refused": {row["id"]: "x"}}, {"chosen": {row["id"]: {"path": 1}}}, "x"):
+            with self.subTest(damaged):
+                core.write_json(self.home / "chosen-models.json", damaged)
+                found = self.connect()
+                self.assertEqual(self.file(found, row)["status"], "missing")
+                found.close()
+
+    def test_a_command_names_a_busy_store_once(self):
+        with mock.patch.object(system.resources, "default_home", return_value=self.home), \
+                mock.patch.object(components, "Connection", side_effect=KitError("store.busy")), \
+                mock.patch.object(system.subprocess, "call") as program, self.assertRaises(Notice) as caught:
+            system.kakunouko(argparse.Namespace(arguments=["status"]))
+        self.assertEqual(caught.exception.key, "store.busy")
+        program.assert_not_called()
+
     def test_an_old_folder_that_comes_back_late_is_left_when_nothing_is_missing(self):
         old = self.root / "old disk/models"
         self.home.mkdir()

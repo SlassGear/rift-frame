@@ -253,15 +253,20 @@ def kakunouko(args):
         raise Notice("cli.usage", "Use `setup bundle FOLDER --create`: it also puts the licenses into the bundle")
     # What an earlier version installed must be known to it, before it moves, removes or downloads anything.
     found = components.Components(resources.default_home())
+    words = [value for value in args.arguments if not value.startswith("-")]
     # `use MODEL [FILE]` chooses a file, or forgets the choice.
-    values = [value for value in args.arguments if not value.startswith("-")]
-    values = values[values.index("use") + 1:] if "use" in values else []
+    values = words[words.index("use") + 1:] if "use" in words else []
     choice, file, used = values[0] if values and values[0] in found.pinned else None, "".join(values[1:2]), None
     try:
         found.kit
         if choice and not file:
             used = found.used_file(choice)
+        wanted = next((words[words.index(name) + 1:] for name in ("install", "repair") if name in words), None)
+        if wanted is not None:
+            found.before_download(wanted)
     except KitError as error:
+        if error.key in ("store.busy", "location.offline"):  # The program would wait for the same, or download again.
+            raise Notice(error.key, str(error), error.values) from error
         print(f"Earlier files were not taken over: {error}", file=sys.stderr)
     finally:
         found.close()  # The program may need to be the only one.
@@ -274,6 +279,8 @@ def kakunouko(args):
         raise SystemExit(code)
     if choice:
         found.memory.user_chose(choice, file, used)
+    if "models" in words and any(pair in zip(words, words[1:]) for pair in (("locations", "set"), ("locations", "move"))):
+        found.folder_chosen()
 
 
 # ---------------------------------------------------------------- engine

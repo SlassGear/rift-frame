@@ -66,6 +66,7 @@ def download_models(root=None):
         kit = found.kit
         if root:
             kit.set_location("models", Path(root).expanduser())
+            found.folder_chosen()
         last = None
 
         def progress(step):
@@ -74,7 +75,7 @@ def download_models(root=None):
                 last = step["stage"], step.get("file")
                 print(step["stage"], step.get("file", ""), step["bytes_total"], "bytes", file=sys.stderr, flush=True)
 
-        kit.install(studio.H3, progress)
+        found.install(studio.H3, progress)
         return {row["id"]: row["path"] for row in kit.status(studio.H3)}
     except KitError as error:
         raise Notice(error.key, str(error), error.values) from error

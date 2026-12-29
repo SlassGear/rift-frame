@@ -13,7 +13,7 @@ import time
 
 from libkakunouko import KitError
 
-from .. import core
+from .. import core, setup
 from . import install
 from .install import read_json
 
@@ -24,15 +24,23 @@ MARKER = ".slassgear-folder.json"  # kakunouko puts it into every folder it uses
 # Seconds to add a model folder. That waits while another SG tool moves files, and the app waits for this start.
 WAIT = 5
 TAKEN = ("ready", "unverified", "offline")  # The weights are there, or chosen on a disk that is away.
+PAUSE = 10  # Seconds between two tries while another tool holds the folders.
 EMPTY_MAY_BE_AWAY = os.name != "nt"  # On Windows the folder of a disk that is away does not exist.
+# What systems leave in an otherwise empty folder; kakunouko does not count these and names with a dot either.
+STRAY = {"lost+found", "desktop.ini", "thumbs.db", "system volume information", "$recycle.bin"}
 
 
 def there(folder):
     """Whether a folder and its disk are there. A mount point without its disk is an empty folder."""
     try:
-        return any(Path(folder).iterdir()) or not EMPTY_MAY_BE_AWAY
+        names = [path.name for path in Path(folder).iterdir()]
     except OSError:
         return False
+    return not EMPTY_MAY_BE_AWAY or any(not name.startswith(".") and name.lower() not in STRAY for name in names)
+
+
+def device(path):
+    return Path(path).stat().st_dev
 
 
 def read(path, kind):
@@ -52,7 +60,12 @@ class Memory:
 
     def get(self, name):
         value = read(self.path, dict).get(name)
-        return value if isinstance(value, dict) else {}
+        if not isinstance(value, dict):
+            return {}
+        if name == "refused":
+            return {ident: paths for ident, paths in value.items() if isinstance(paths, list)}
+        return {ident: row for ident, row in value.items() if isinstance(row, dict)
+                and all(isinstance(row.get(key), str) for key in ("path", "folder"))}
 
     @contextmanager
     def change(self):
@@ -92,17 +105,22 @@ class Earlier:
         self.home, self.kit, self.pinned, self.features = Path(home), kit, pinned, features
         self.memory, self.stopping = memory, stopping
         self.done_path = self.home / "brought-to-kakunouko.json"
-        self.done, self.late = read(self.done_path, list), self.done_path.is_file()
+        self.done, self.late = read(self.done_path, list), False
+        # Why the model folder of an earlier version cannot be used yet. Until then its weights are not downloaded again.
+        self.waiting, self.next_try, self.mutex = None, 0, threading.RLock()
 
     def bring(self):
+        with self.mutex:
+            self.late = self.done_path.is_file()
+            self.bring_all()
+
+    def bring_all(self):
         for name, component in PACKS:
             folder = self.home / name
             if folder.is_dir():
                 self.once(str(folder), lambda: self.kit.adopt(component, folder))
         stored = read(self.home / "models.json", dict)
-        root = stored.get("selected_root") or stored.get("root")
-        if root:
-            self.once(root, lambda: self.use_folder(Path(root).expanduser().absolute()))
+        self.bring_folder(stored)
         files = stored.get("reference_files")
         for ident, path in (files if isinstance(files, dict) else {}).items():
             if ident in self.pinned:
@@ -133,23 +151,78 @@ class Earlier:
 
     # ------------------------------------------------ weights
 
-    def use_folder(self, folder):
-        # It is never made: with its disk away that would be an empty folder on another disk, and the real one, without
-        # the mark of that folder, would then count as not connected.
-        if not there(folder):
-            return False
+    def bring_folder(self, stored, wait=WAIT):
+        root = stored.get("selected_root") or stored.get("root")
+        if not isinstance(root, str) or root in self.done:
+            self.waiting = None
+            return
+        folder, problem = Path(root).expanduser().absolute(), None
+
+        def use():
+            nonlocal problem
+            if not there(folder):
+                # A record without a chosen folder names the default one, which need not have been used at all.
+                if stored.get("selected_root") or folder != setup.model_root():
+                    problem = KitError("location.offline", f"The disk with {folder} is not connected. Connect it. If the folder "
+                                       "was deleted, choose another model folder; until then its models are not downloaded "
+                                       "again", {"folder": str(folder)})
+                return False
+            try:
+                return self.use_folder(folder, wait)
+            except (KitError, InterruptedError) as error:
+                if isinstance(error, InterruptedError) or error.key == "store.busy":
+                    problem = KitError("store.busy", "Another SG tool is downloading, moving or deleting content. Try again "
+                                       "later", {"folder": str(folder)})
+                raise
+
+        self.once(root, use)
+        self.waiting = None if self.chosen_instead(root) in self.done else problem
+
+    @staticmethod
+    def chosen_instead(root):
+        return "another folder was chosen: " + root
+
+    def folder_chosen(self):
+        """The user chose a folder, so nothing waits for the earlier one; it is still read when it turns up."""
+        with self.mutex:
+            if self.waiting:
+                stored = read(self.home / "models.json", dict)
+                self.done.append(self.chosen_instead(stored.get("selected_root") or stored.get("root")))
+                self.waiting = None
+                self.attempt("chosen folder", lambda: core.write_json(self.done_path, self.done))
+
+    def look_again(self):
+        """Take the folder over once it can be used. Called whenever the app looks for missing weights, so it is quick."""
+        if not self.waiting or time.monotonic() < self.next_try or not self.mutex.acquire(blocking=False):
+            return
+        try:
+            self.late = True
+            self.bring_folder(read(self.home / "models.json", dict), 1)
+            if self.waiting and self.waiting.key == "store.busy":
+                self.next_try = time.monotonic() + PAUSE
+        finally:
+            self.mutex.release()
+
+    def use_folder(self, folder, wait=WAIT):
+        # Only called for a folder that is there. It is never made: with its disk away that would be an empty folder on
+        # another disk, and the real one, without the mark of that folder, would then count as not connected.
         places = self.kit.locations()["models"]
         if any(os.path.samefile(row["path"], folder) for row in places if Path(row["path"]).is_dir()):
             return True
+        behind = False
         if self.late:
             states = self.states()
             if all(state in TAKEN for state in states.values()):
-                # The user did without this folder. With a disk away it is not known yet whether something is missing.
-                return "offline" not in states.values()
+                away = [ident for ident, state in states.items() if state == "offline"]
+                if not away:
+                    return True  # The user did without this folder.
+                if not any(self.fits(ident, folder / self.pinned[ident]["path"]) for ident in away):
+                    return False  # It is not known yet whether something is missing.
+                behind = True  # Used until the disk is back.
         # A folder that somebody chose, or that a tool already uses, goes on receiving what is new.
         first = places[0]
-        used = not first["default"] or not first["connected"] or (Path(first["path"]) / MARKER).is_file()
-        end = time.monotonic() + WAIT
+        used = behind or not first["default"] or not first["connected"] or (Path(first["path"]) / MARKER).is_file()
+        end = time.monotonic() + wait
         for read_only in (True,) if used else (False, True):
             try:
                 self.kit.call("locations.set", kind="models", path=os.path.abspath(folder), read_only=read_only,
@@ -184,11 +257,13 @@ class Earlier:
                 and os.path.abspath(path) not in self.memory.get("refused").get(ident, ()))
 
     def choose(self, ident, path, folder):
-        """`folder` tells later whether a file that is gone was deleted or is on a disk that is away."""
+        """`folder` tells later whether a file that is gone was deleted or is on a disk that is away. It cannot tell for a
+        file on another disk than its own, behind a link or a mount point."""
         path = os.path.abspath(path)
+        same = device(path) == device(folder)
         self.kit.choose_model(ident, path)
         with self.memory.change() as value:
-            value["chosen"][ident] = {"path": path, "folder": str(folder)}
+            value["chosen"][ident] = {"path": path, "folder": str(folder), "same_disk": same}
 
     def states(self):
         """The state of every model."""
@@ -200,7 +275,7 @@ class Earlier:
         """A choice made here blocks the download of that model for ever when its file is gone together with the folder it
         was in: to kakunouko that looks like a disk that is away."""
         gone = [ident for ident, row in self.memory.get("chosen").items()
-                if not Path(row["path"]).exists() and there(row["folder"])]
+                if row.get("same_disk") is True and not Path(row["path"]).exists() and there(row["folder"])]
         if not gone:
             return
         states = self.states()

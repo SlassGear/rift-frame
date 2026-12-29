@@ -104,12 +104,17 @@ class Studio:
     def runtime_issue(self, location):
         if location and location.detail:
             return {"key": "h3Setup.invalidRuntime", "detail": location.detail}
-        return {"key": "h3Setup.devRuntime" if self.runtime.locations.allows_local else "h3Setup.runtimeMissing"}
+        if self.runtime.locations.allows_local:
+            return {"key": "h3Setup.devRuntime"}
+        return {"key": "h3Setup.runtimeAway" if self.pack.away() else "h3Setup.runtimeMissing"}
 
     @staticmethod
     def model_issue(models):
         if models["problem"]:
             return {"key": "h3Setup.componentsFailed", "detail": models["problem"].get("detail")}
+        if models.get("waiting"):
+            return {"key": "h3Setup.modelFolderAway" if models["waiting"]["key"] == "location.offline"
+                    else "h3Setup.modelFolderBusy", "values": {"folder": models["waiting"]["folder"]}}
         unreadable = next((file for file in models["files"] if file["status"] == "unreadable"), None)
         if unreadable:
             return {"key": "h3Setup.modelUnreadable", "values": {"model": unreadable["id"]}}
@@ -772,7 +777,11 @@ class Studio:
             call = lambda: self.components.choose_model(**params, cancelled=cancelled)  # noqa: E731
         elif method == "install":
             call = lambda: self.components.install(params["feature"], progress, cancelled)  # noqa: E731
+        elif method == "status":
+            call = lambda: self.components.status(params["feature"])  # noqa: E731
         else:
+            if method in ("repair", "bundle.create"):
+                self.components.before_download([params["feature"]] if method == "repair" else params.get("features") or ())
             call = lambda: self.components.kit.call(method, progress=progress, cancelled=cancelled, **params)  # noqa: E731
         if method in KIT_REPLACES or (method == "bundle.import" and params.get("reference")):
             with self.at_rest():
@@ -785,6 +794,8 @@ class Studio:
                 self.request_h3_preparation()
             if method == "bundle.create":
                 setup.write_notices(params["folder"])
+        if method in ("locations.set", "locations.move") and params["kind"] == "models" and not params.get("read_only"):
+            self.components.folder_chosen()
         return {"warning": self.tools_from(params["path"])} if method == "bundle.import" else result
 
     def tools_from(self, path):
@@ -863,6 +874,10 @@ class Studio:
             self.drop_examples({"id": ident})
             return True
         if method == "h3.check":
+            try:
+                self.components.look_again()
+            except KitError:
+                pass  # The state says it.
             status = self.h3_status
             if status and status["phase"] not in ("checking", "starting"):
                 self.request_h3_preparation()

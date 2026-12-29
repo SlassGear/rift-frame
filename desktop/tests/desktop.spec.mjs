@@ -20,13 +20,8 @@ function withoutWayland(env) {
 }
 
 async function launch(data,env=process.env) {
-  const workshop=path.join(data,'workshop');
-  await mkdir(workshop,{recursive:true});
-  // Fixture tests must not start a GPU service using the developer's models.
-  await writeFile(path.join(workshop,'models.json'),JSON.stringify({root:path.join(workshop,'test-models')}),{flag:'wx'})
-    .catch(error=>{if(error.code!=='EEXIST')throw error;});
   const executablePath = process.env.RIFT_FRAME_TEST_EXECUTABLE;
-  // Models and packs of other SG tools, and what another test installed, stay out of it.
+  // Models and packs of other SG tools, and what another test installed, stay out of it. headless.mjs moves the home.
   if(env.SLASSGEAR_HOME===process.env.SLASSGEAR_HOME)env={...env,SLASSGEAR_HOME:path.join(data,'slassgear')};
   const app=await electron.launch({args:[...(executablePath?[]:['.']),`--user-data-dir=${data}`,...headless],
     ...(executablePath?{executablePath}:{}),env:withoutWayland({...env,RIFT_FRAME_NO_ONLINE_LIBRARY:'1',
@@ -2048,6 +2043,43 @@ test('files on a disk that is away are named and not offered for download, and a
   }
 });
 
+test('the model folder of an earlier version is waited for until its disk is back or another folder is chosen', async({},testInfo) => {
+  const root=await mkdtemp(path.join(tmpdir(),'rift-frame-old-folder-'));
+  const profile=path.join(root,'studio'), old=path.join(root,'old disk/models'), other=path.join(root,'other');
+  let app;
+  const kit=(page,method,params)=>page.evaluate(([method,params])=>window.studio.kit(9999,method,params,()=>{}),[method,params]);
+  try {
+    await preset(profile);
+    await mkdir(path.join(profile,'workshop'));
+    await writeFile(path.join(profile,'workshop/models.json'),JSON.stringify({root:old,selected_root:old}));
+    app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:''});
+    const page=await app.firstWindow();
+    await page.getByRole('button',{name:'ComfyUI · Needs setup',exact:true}).click();
+    await mkdir(other);
+    const settings=page.getByRole('dialog',{name:'Settings'}), notice=settings.locator('.setup-guide').getByRole('alert');
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toContainText(old);
+    await expect(notice).toContainText('choose another model folder below');
+    expect(await kit(page,'install',{feature:'h3'})).toMatchObject({problem:{key:'location.offline',values:{folder:old}}});
+    await page.screenshot({path:testInfo.outputPath('old-folder-away.png'),animations:'disabled'});
+    // Another folder ends the wait, and the old one is still read once it turns up.
+    await picks(app,[other]);
+    const place=page.getByTestId('environment').getByRole('group',{name:'Models',exact:true});
+    await place.getByRole('button',{name:'Change',exact:true}).click();
+    await place.getByRole('button',{name:'Apply',exact:true}).click();
+    await expect(notice).toHaveCount(0);
+    await expect.poll(async()=>(await state(page)).models.issue.key).toBe('h3Setup.modelsMissing');
+    await cleanupDesktop(app);
+    app=undefined;
+    await placeWeights(old);
+    app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:''});
+    await expect.poll(async()=>(await state(await app.firstWindow())).models.ready).toBe(true);
+  } finally {
+    await cleanupDesktop(app);
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
 // Real controls and styling, with the replies of the worker and of kakunouko in an exact order.
 async function withSetupReplies(theme, check) {
   const root=await mkdtemp(path.join(tmpdir(),'h3-setup-replies-'));
@@ -3839,7 +3871,6 @@ test('a start blocked by the command line says which command it is, and Retry op
   const data=path.join(root,'profile'), workshop=path.join(data,'workshop');
   await preset(data,'zh-CN');
   await mkdir(workshop,{recursive:true});
-  await writeFile(path.join(workshop,'models.json'),JSON.stringify({root:path.join(workshop,'test-models')}));
   const command=spawn(python,['-u','-m','rift_frame.studio.worker','--home',workshop,'--no-online-library',
     '--cli-command','rift-frame generate'],{env:{...process.env,PYTHONPATH:path.join(repo,'src')},stdio:['pipe','pipe','ignore']});
   let app;

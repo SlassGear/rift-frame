@@ -99,15 +99,19 @@ function SetupEntry({state,phase,onRetry}:{state:State;phase:ReturnType<typeof h
   </div>;
   const tela=state.engine?.engine==='tela'&&!state.engine.tela.ready?telaFeature(state):null;
   const needed=[...(tela?[tela]:[]),...(missingRuntime?['runtime']:[]),...(missingModels?['h3']:[])];
-  // Files on a disk that is not connected are not downloaded again.
+  const waiting=missingModels?state.models.waiting:null;
+  // Files on a disk that is not connected are not downloaded again, nor those that wait for another tool.
   const away=needed.filter(id=>now?.features[id]?.some(row=>row.state==='offline')
-    ||id==='h3'&&state.models.files.some(file=>file.status==='unreadable'));
+    ||id==='h3'&&(waiting||state.models.files.some(file=>file.status==='unreadable')));
   const features=needed.filter(id=>!away.includes(id));
   const awayFolders=now?[...now.locations.models,...now.locations.components].filter(place=>!place.connected).map(place=>place.path):[];
   const rows=new Map(features.flatMap(id=>now?.features[id]??[]).map(row=>[row.id,row]));
   const download=[...rows.values()].reduce((sum,row)=>sum+row.download_bytes,0);
   return <>
-    {away.length>0&&<div className="notice setup-away" role="alert"><p>{t('setup.diskAway')}</p>
+    {waiting&&state.models.issue&&<p className="notice setup-away" role="alert">{translate(t,state.models.issue)}</p>}
+    {away.some(id=>id!=='h3'||!waiting)&&<div className="notice setup-away" role="alert">
+      {/* kakunouko names folders, but not the place of a single file that the user chose. */}
+      <p>{!awayFolders.length&&away.includes('h3')&&state.models.issue?translate(t,state.models.issue):t('setup.diskAway')}</p>
       {awayFolders.map(folder=><code key={folder}>{folder}</code>)}</div>}
     {phase==='blocked'&&!away.length&&<p className="setup-missing">{t(missingRuntime&&missingModels?'setup.needBoth':
       missingRuntime?'h3Setup.runtimeMissing':'h3Setup.modelsMissing',{count:state.models.files.filter(file=>file.status!=='found').length})}</p>}

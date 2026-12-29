@@ -18,6 +18,7 @@ RUNTIME, H3, TELA, TELA_RTX20, VIDEO_TOOLS = "runtime", "h3", "tela", "tela-rtx2
 RUNTIME_PACK, TELA_PACK, TELA_LIBRARY, FFMPEG_PACK = "comfy-runtime-cu130", "tela", "tela-rtx20", "ffmpeg-lgpl"
 # A file that was there before is used at once; kakunouko hashes it before it installs or repairs the feature.
 USABLE = ("ready", "unverified")
+LACKING = ("missing", "partial")
 # Seconds before a start that failed is tried again. While another tool moves files each one waits for 5 s, and one
 # look at the app's state asks many times.
 PAUSE = 10
@@ -70,7 +71,7 @@ class Components:
         self.features = {row["id"]: row["components"] for row in lock["features"]}
         self._kit, self._closed, self._opening = None, False, threading.Lock()
         self.failure, self.failed_at = None, 0
-        self.memory = earlier.Memory(self.home)
+        self.memory, self.earlier = earlier.Memory(self.home), None
 
     @property
     def kit(self):
@@ -100,7 +101,8 @@ class Components:
         except OSError as error:
             raise KitError("kit.gone", f"Could not start {program}: {error}") from error
         try:
-            earlier.Earlier(self.home, kit, self.pinned, self.features, self.memory, lambda: self._closed).bring()
+            self.earlier = earlier.Earlier(self.home, kit, self.pinned, self.features, self.memory, lambda: self._closed)
+            self.earlier.bring()
         except BaseException:
             kit.close()
             raise
@@ -120,7 +122,29 @@ class Components:
         rows = next((self.rows(feature) for feature, parts in self.features.items() if component in parts), {})
         return rows.get(component, {}).get("path")
 
+    def waiting(self):
+        """Why the model folder of an earlier version cannot be used yet, or None."""
+        return self.earlier and self.earlier.waiting
+
+    def look_again(self):
+        """Try again to take over what an earlier version had."""
+        self.retry()
+        self.kit  # noqa: B018 - a new start tries it as well
+        self.earlier.bring()
+
+    def before_download(self, features=()):
+        """Weights that the user already has are not downloaded again."""
+        self.look_again()
+        problem = self.waiting()
+        if problem and (not features or H3 in features) and any(row["state"] in LACKING for row in self.kit.status(H3)):
+            raise KitError(problem.key, str(problem), problem.values)
+
+    def folder_chosen(self):
+        if self.earlier:
+            self.earlier.folder_chosen()
+
     def install(self, feature, progress=None, cancelled=None):
+        self.before_download([feature])
         kit = self.kit
         if feature == RUNTIME and not self.folder(RUNTIME, RUNTIME_PACK):
             earlier.import_parts(self.home, kit, self.pinned[RUNTIME_PACK], progress, cancelled)
@@ -134,8 +158,20 @@ class Components:
                 self._kit.close()
                 self._kit = None
 
+    def status(self, feature):
+        """The state of every part of a feature. Missing weights that the folder of an earlier version may hold count as
+        being on a disk that is away."""
+        kit = self.kit
+        rows = kit.status(feature)
+        if feature == H3 and self.waiting() and any(row["state"] in LACKING for row in rows):
+            self.earlier.look_again()
+            problem, rows = self.waiting(), kit.status(feature)
+            if problem and problem.key == "location.offline":
+                rows = [dict(row, state="offline", download_bytes=0) if row["state"] in LACKING else row for row in rows]
+        return rows
+
     def rows(self, feature):
-        rows = {row["id"]: row for row in self.kit.status(feature)}
+        rows = {row["id"]: row for row in self.status(feature)}
         self.memory.seen(rows)
         return rows
 
@@ -177,7 +213,9 @@ class Models:
 
     def inspect(self):
         files, problem = self.files(H3)
-        return dict(files=files, problem=problem, ready=all(row["status"] == "found" for row in files))
+        ready, waiting = all(row["status"] == "found" for row in files), self.components.waiting()
+        return dict(files=files, problem=problem, ready=ready,
+                    waiting=dict(key=waiting.key, folder=waiting.values["folder"]) if waiting and not ready else None)
 
     def groups(self):
         """Optional weights for reference motion and reference video."""
@@ -216,6 +254,13 @@ class RuntimePack:
 
     def ready(self):
         return self.root is not None
+
+    def away(self):
+        """Whether it is installed on a disk that is not connected."""
+        try:
+            return self.components.rows(RUNTIME)[RUNTIME_PACK]["state"] == "offline"
+        except KitError:
+            return False
 
 
 class TelaPack:

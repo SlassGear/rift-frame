@@ -170,7 +170,7 @@ export type State = {project: Project | null; recent: string[]; release: string;
     edge_finish_defaults:Record<Source['mode'],boolean>; dark_edge_repair:Record<DarkEdgeParameter,NumberControl>};
   pack: {ready:boolean; platform:string; local:boolean; path:string|null;
     source:'installed'|'manual'|'automatic'|'override'|null};
-  models: {ready:boolean; selectable:boolean; issue:Issue|null; files: ModelFile[]};
+  models: {ready:boolean; selectable:boolean; issue:Issue|null; waiting:{key:string;folder:string}|null; files: ModelFile[]};
   model_groups: Record<ModelGroupName, ModelGroup>;
   /** Log files for the diagnostics. */
   logs: string[];
