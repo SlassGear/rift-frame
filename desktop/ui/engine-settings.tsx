@@ -29,7 +29,10 @@ export function apiIssue(action:ActionNode, project:Project, engine?:EngineState
   if(engine?.engine!=='api')return undefined;
   if(action.use_identity&&(action.common.identity_id||project.identity))
     return {field:'identity_id',label:'h3.identity',key:'engine.apiIdentity'};
-  if(action.common.anchor_end&&!apiProvider(engine).anchor_end)
+  if(action.keyframes?.middle.length)return {field:'keyframes',label:'keyframes.middle',key:'engine.apiMiddle'};
+  if(action.keyframes?.end&&!apiProvider(engine).end_reference)
+    return {field:'keyframes',label:'keyframes.end',key:'engine.apiEnd'};
+  if(action.common.anchor_end&&!action.keyframes?.end&&!apiProvider(engine).anchor_end)
     return {field:'anchor_end',label:'h3.anchorEnd',key:'engine.apiAnchorEnd'};
   return undefined;
 }

@@ -1,7 +1,7 @@
 import {defaultSpriteSizes, isDirectionalMotion, spriteSizes, type ExportSize} from './types';
 import type {MessageKey} from './i18n';
 import type {Problem} from './i18n';
-import type {ActionNode, CanvasDraft, Direction, Job, JobState, MotionOptions, PixelSettings, Project, PromptLayer, Render, Source, State} from './types';
+import type {ActionNode, CanvasDraft, Direction, Job, JobState, Keyframes, MotionOptions, PixelSettings, Project, PromptLayer, Render, Source, State} from './types';
 
 export const designId='design';
 export const firstActionId='actions';
@@ -121,11 +121,25 @@ const validSeed=(seed:string)=>seed===''||/^[0-9]{1,20}$/.test(seed)&&BigInt(see
 const between=(v:number,min:number,max:number)=>Number.isFinite(v)&&v>=min&&v<=max;
 const multiple=(v:number,min:number,step:number)=>between(v,min,4096)&&v%step===0;
 
+/** The H3 frame of every middle picture, as keyframes.middle_frames works it out. */
+export function middleFrames(middle:Keyframes['middle'],frames:number):number[] {
+  const last=frames-1, parts=middle.length+1;
+  return middle.map(({at},index)=>at===null?Math.floor((2*(index+1)*last+parts)/(2*parts)):Math.floor((at*last+50)/100))
+    .map(frame=>Math.min(Math.max(frame,1),last-1));
+}
+
 export function actionIssue(action:ActionNode, project:Project, options:MotionOptions, global:PromptLayer,
   chosen=selectedDirections(action,project)):Problem|undefined {
-  const missing=chosen.filter(d=>!project.masters[d]);
-  if(missing.length)return {key:'board.needDirections',values:{directions:missing.join(' · ')}};
-  const c=action.common;
+  const c=action.common, directional=isDirectionalMotion(c.action);
+  // A special motion can start from a picture of its own, so it does not need the project's direction image.
+  const missing=!directional&&action.view_id?[]:chosen.filter(d=>!project.masters[d]);
+  if(missing.length)return directional?{key:'board.needDirections',values:{directions:missing.join(' · ')}}
+    :{key:'keyframes.needStart',values:{directions:missing.join(' · ')}};
+  if(action.keyframes){
+    if(action.motion_source)return {key:'keyframes.motionSource'};
+    const at=middleFrames(action.keyframes.middle,c.frames);
+    if(at.some((frame,index)=>index>0&&frame<=at[index-1]))return {key:'keyframes.order'};
+  }
   const override=(d:Direction)=>isDirectionalMotion(c.action)?action.overrides[d]:undefined;
   if(action.legacy_prompt||chosen.some(d=>override(d)?.legacy_prompt))return {key:'prompt.legacyBlocked'};
   if(c.action==='custom'&&!action.prompt_layer.detailed_description?.trim()&&!global.detailed_description?.trim())
@@ -137,7 +151,7 @@ export function actionIssue(action:ActionNode, project:Project, options:MotionOp
       const id=override(d)?.view_id||action.view_id||master?.provenance.source;
       const view=project.images.find(img=>img.id===id)??master;
       return view?.sha256===identity.sha256;
-    }))return {key:'h3.sameReference'};
+    })||identity&&project.images.find(img=>img.id===action.keyframes?.end)?.sha256===identity.sha256)return {key:'h3.sameReference'};
   }
   return actionIssues(action,options,chosen)[0];
 }

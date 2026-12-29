@@ -4,7 +4,7 @@ import re
 
 from .. import core, prompts, reference
 from ..motion_ref.graphs import REF2VA_SAMPLING
-from . import pixels, reference_motion, references, runtime
+from . import keyframes, pixels, reference_motion, references, runtime
 from .aw import chroma
 from .install import read_json
 from .messages import Notice
@@ -104,9 +104,14 @@ def compile_take(p, data):
     edit = draft(data)
     action, direction = edit["action"], edit["direction"]
     master_id = p.get("masters").get(direction)
-    if not master_id:
+    if not master_id and (action in DIRECTIONAL_ACTIONS or not edit["view_id"]):
         raise Notice("error.masterRequired", "Confirm an approved master for the requested direction")
-    master = p.artifact(master_id, "image")
+    # A special motion can start from its own picture alone, which then also names the character's colors for matting.
+    master = p.artifact(master_id or edit["view_id"], "image")
+    if not master_id:
+        with pixels.read_png(core.contained(p.root, master["path"])) as image:
+            if not reference.subject_bounds(image):
+                raise Notice("error.startTransparent", "Without a direction image the start picture needs real transparency")
     # Use the original upload of an approved direction, not the normalized
     # sprite, unless the user explicitly picks another direction image.
     view = checked_reference(p, edit["view_id"] or master["provenance"].get("source")) or master
@@ -216,6 +221,8 @@ def node(p, data, *, editing=False):
                   view_id=view_id, prompt_layer=prompt_layer(shared_layer))
     if source := motion_source(p, data.get("motion_source"), directional, editing):
         result["motion_source"] = source
+    if frames := keyframes.clean(p, data.get("keyframes"), directional, checked_reference):
+        result["keyframes"] = frames
     if archived:
         result["legacy_prompt"] = archived
     if directional and whole:
@@ -287,20 +294,36 @@ def prepare_node_take(p, action, direction, context):
                            "prompt": authored.get("detailed_description", ""),
                            "direction": direction, "identity_id": identity or "",
                            "name": action["name"], "action_id": action["id"], "loop": action["loop"]})
+    if chosen := action.get("keyframes"):
+        if source:
+            raise Notice("keyframes.motionSource", "A reference video cannot be combined with middle or end pictures")
+        spec.update(keyframes.take_inputs(p, chosen, spec["settings"]["frames"], checked_reference))
+        if end := spec.get("end_reference"):
+            if end["sha256"] == (spec.get("identity_reference") or {}).get("sha256"):
+                raise Notice("h3.sameReference", "The two image references must be different")
+            spec["settings"]["anchor_end"] = True
     if not spec["background"] or spec["auto_pixels"]:
         master = core.contained(p.root, spec["master"]["path"])
+        # Colors only the motion's own pictures have, such as an effect, must not be keyed out either.
+        own = [*([spec["generation_reference"]] if action["view_id"] else []), *spec["poses"],
+               *([spec["end_reference"]] if spec.get("end_reference") else [])]
+        colors = keyframes.palettes(p, own)
         with pixels.read_png(master) as image:
             rgba = image.convert("RGBA")
             if not spec["background"]:
-                spec["background"] = runtime.safe_background(rgba, prefer_green=True)
+                spec["background"] = runtime.safe_background(rgba, prefer_green=True, colors=colors)
             elif key := chroma.configured_key(spec["background"]):
                 try:
-                    chroma.validate_palette(chroma.master_colors(rgba), key)
+                    for palette in (chroma.master_colors(rgba), *colors):
+                        chroma.validate_palette(palette, key)
                 except chroma.ChromaError as error:
                     if error.code != "background_palette_conflict":
                         raise
                     raise Notice("error.chromaConflict", f"{direction}: {error}") from error
     spec.update(inputs)
+    for row in (*spec["poses"], spec.get("end_reference") or {}):
+        if row:
+            row["placement"] = {"rule": "whole"}  # frame_takes works out the rest
     spec["prompt_fields"] = authored
     spec["prompt_version"] = prompts.PROMPT_VERSION
     if whole:
@@ -314,7 +337,9 @@ def render_prompt(spec, parts):
     return prompts.motion_prompt(spec["action"], spec["direction"], spec["background"],
                                  frames=settings["frames"], anchor_end=settings.get("anchor_end", True),
                                  with_identity=bool(spec.get("identity_reference")), parts=parts,
-                                 motion_video=bool(spec.get("reference_video")))
+                                 motion_video=bool(spec.get("reference_video")),
+                                 middle=[row["frame"] for row in keyframes.placed(spec)],
+                                 own_end=bool(spec.get("end_reference")))
 
 
 def preview_node(p, data, direction, global_layer):
@@ -328,11 +353,16 @@ def preview_node(p, data, direction, global_layer):
         # processing can separately reject a manually forced color key.
         action["common"]["auto_pixels"] = False
         spec = prepare_node_take(p, action, direction, context)
+        if action.get("keyframes"):
+            frame_takes(p, action, [spec])
     except ValueError as error:
         result["issue"] = {"key": getattr(error, "key", "prompt.previewInvalid"), "detail": str(error)[:650]}
     else:
         result.update(prompt=spec["final_prompt"], background=spec["background"], seed=spec["seed"],
                       with_identity=bool(spec.get("identity_reference")))
+        if sent := keyframes.rows(spec):
+            result["keyframes"] = {"figure_height": (spec.get("reference_layout") or {}).get("figure_height"), "pictures": [
+                {"image": row["id"], "frame": row["frame"], "framing": row["placement"]["rule"]} for row in sent]}
     return result
 
 
@@ -342,9 +372,23 @@ def compile_node(p, action, *, pixel_options=None, global_layer=None):
     if global_layer is None:
         global_layer = p.get("global_prompt")
     takes = [prepare_node_take(p, action, d, prompt_context(action, d, global_layer)) for d in action["directions"]]
+    frame_takes(p, action, takes)
+    for spec in takes:
+        if spec["auto_pixels"]:
+            spec["pixel_options"] = pixel_options if pixel_options is not None else pixels.options_from_draft(
+                "toonout", {}, loop=action["loop"])
+    return takes
+
+
+def frame_takes(p, action, takes):
+    """Work out one figure height and floor for the role, and where every keyframe picture goes."""
     common = action["common"]
     bounds, keep_size, fitted = {}, [], set()
-    for direction, id in p.get("masters").items():
+    masters = dict(p.get("masters"))
+    if action["view_id"]:
+        # A special motion may start from its own picture in a direction the project has none for.
+        masters = {**{direction: action["view_id"] for direction in action["directions"]}, **masters}
+    for direction, id in masters.items():
         master = p.artifact(id, "image")
         override_id = (action["overrides"].get(direction, {}).get("view_id") if common["action"] in DIRECTIONAL_ACTIONS
                        else action["view_id"] if direction in action["directions"] else "")
@@ -362,8 +406,28 @@ def compile_node(p, action, *, pixel_options=None, global_layer=None):
                 bounds[direction] = box
                 if direction not in fitted:
                     keep_size.append(box)
+    on_sheet = []
+    guides = [row for spec in takes for row in (*spec["poses"], spec.get("end_reference")) if row and "placement" in row]
+    start = bounds.get(takes[0]["direction"]) if guides else None
+    if start:
+        # Keyframes belong to special motions, which have one take.
+        size = keyframes.measure(p.root, takes[0]["generation_reference"])[0]
+        for row in guides:
+            row_size, box = keyframes.measure(p.root, row)
+            if not box:
+                continue
+            row["placement"] = {"rule": "start" if row_size == size else "figure", "crop": list(box)}
+            if row_size == size:
+                on_sheet.append(box)
     layout = reference.shared_motion_layout(bounds.values(), common["width"], common["height"],
                                             upscale=common["allow_upscale"], keep_size=keep_size)
+    if on_sheet:
+        layout = keyframes.shrink(layout, start, on_sheet)
+    for row in guides:
+        if (rule := row["placement"]["rule"]) != "whole":
+            box = row["placement"]["crop"]
+            row["placement"] = {**(keyframes.place_as_start(box, start, layout) if rule == "start"
+                                   else keyframes.place_figure(box, layout)), "canvas": [layout["width"], layout["height"]]}
     for spec in takes:
         direction = spec["direction"]
         if direction in fitted:
@@ -373,10 +437,6 @@ def compile_node(p, action, *, pixel_options=None, global_layer=None):
         elif direction in fitted:
             # Without a cut-out figure there is no layout; the whole picture is enlarged instead.
             spec["settings"]["allow_upscale"] = True
-        if spec["auto_pixels"]:
-            spec["pixel_options"] = pixel_options if pixel_options is not None else pixels.options_from_draft(
-                "toonout", {}, loop=action["loop"])
-    return takes
 
 
 def editor_image(p, reference, name):
@@ -440,12 +500,24 @@ def from_take(p, spec, *, attempt=None):
             or render_prompt({**spec, "action": action, "background": background}, parts) != prompt):
         authored, raw = {}, prompt
         whole = False
-    omitted = set(spec["settings"].get("extra_guide_frames", [])) | {row["frame"] for row in spec.get("poses", [])}
+    omitted = set(spec["settings"].get("extra_guide_frames", [])) | {
+        row["frame"] for row in spec.get("poses", []) if "placement" not in row}
     if spec["settings"].get("mid_guide_frame", -1) != -1:
         omitted.add(spec["settings"]["mid_guide_frame"])
     detail = authored.pop(prompts.DIRECTION_DETAIL, "")
+    chosen = card_keyframes(p, spec, direction)
     return {"draft": edit, "prompt_layer": authored, "direction_detail": detail, "legacy_prompt": raw,
             "legacy_full_body": whole,
             "use_identity": bool(design), "own_references": bool(view or identity),
             "omitted_guides": len(omitted), "loop": spec.get("loop", True),
-            "name": spec.get("name") or runtime.ACTIONS.get(action, spec["label"])}
+            "name": spec.get("name") or runtime.ACTIONS.get(action, spec["label"]),
+            **({"keyframes": chosen} if chosen else {})}
+
+
+def card_keyframes(p, spec, direction):
+    """The card's keyframes behind a frozen take."""
+    middle, end = keyframes.placed(spec), spec.get("end_reference")
+    if not middle and not end:
+        return None
+    return {"middle": [{"image": editor_image(p, row, f"{direction} · H3 keyframe"), "at": row.get("at")} for row in middle],
+            "end": editor_image(p, end, f"{direction} · H3 last frame") if end else ""}
