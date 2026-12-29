@@ -239,6 +239,7 @@ class KeyframeTests(unittest.TestCase):
         self.assertIsNone(h3_api.unsupported("minimax", ends))
         self.assertEqual(h3_api.unsupported("minimax", both), "poses")
         self.assertEqual(h3_api.unsupported("modelscope", ends), "end_reference")
+        self.assertIsNone(h3_api.unsupported("custom", ends))
         service = h3_api.PROVIDERS["minimax"]
         body = service.body(ends["settings"], "x", 4, 1, [service.picture("k", data, {}, None) for data in (b"one", b"two")])
         urls = [row["image_url"]["url"] for row in body["content"][1:]]

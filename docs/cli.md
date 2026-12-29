@@ -74,3 +74,5 @@ rift-frame export run ./out --zip
 ## API key
 
 `rift-frame engine api-key <服务>` 从环境变量 `RIFT_FRAME_API_KEY` 或 stdin 读取 key，不接受命令行参数，输出里也不显示。使用 `api` 引擎时每段生成都可能计费；魔搭会公开上传的参考图，需要先用 `rift-frame engine set --publish-pictures` 表示同意。
+
+本机运行的、兼容 MiniMax V2 的服务用 `custom`：`rift-frame engine set --engine api --provider custom --address http://127.0.0.1:8289`，再用 `rift-frame engine api-key custom` 保存它的令牌。地址只能是本机（`127.0.0.1`、`localhost` 或 `[::1]`），说明见[外部 H3 API](desktop.md#外部-h3-api)。

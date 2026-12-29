@@ -7,8 +7,9 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {NativeSelect} from '@/components/ui/native-select';
 import {RadioGroup, RadioGroupItem} from '@/components/ui/radio-group';
-import {translate, useI18n, type MessageKey, type Problem} from './i18n';
+import {translate, useI18n, type Issue, type MessageKey, type Problem} from './i18n';
 import {problemText, taskProgress, useEnvironmentState} from './environment';
+import {IssueText} from './issue';
 import {ProgressLine} from './setup-guide';
 import type {ActionNode, Engine, EngineState, Invoke, MotionCommon, Project, State} from './types';
 
@@ -56,12 +57,20 @@ function Install({feature,state,label}:{feature:string;state:State;label:string}
 function ApiSettings({engine,state,run,locked}:{engine:EngineState;state:State;run:Invoke;locked:boolean}) {
   const {t}=useI18n();
   const [key,setKey]=useState('');
+  const [address,setAddress]=useState<string>();
+  const [issue,setIssue]=useState<Issue>();
   const provider=apiProvider(engine);
   const save=async(event:FormEvent)=>{
     event.preventDefault();
     if(!key.trim())return;
     await run('api.key',{provider:provider.id,key});
     setKey('');
+  };
+  const saveAddress=async(event:FormEvent)=>{
+    event.preventDefault();
+    // A refused address stays in the field to be corrected.
+    try {await run('engine.select',{api_address:address},{raise:true});setAddress(undefined);setIssue(undefined);}
+    catch(error){setIssue(error as Issue);}
   };
   return <div className="engine-tela">
     <div className="preference-row"><Label htmlFor="engine-api-provider">{t('engine.apiProvider')}</Label>
@@ -70,6 +79,18 @@ function ApiSettings({engine,state,run,locked}:{engine:EngineState;state:State;r
         {engine.api.providers.map(({id})=><option key={id} value={id}>{t(`engine.api.${id}`)}</option>)}
       </NativeSelect>
     </div>
+    {provider.id==='custom'&&<>
+      <form className="preference-row" onSubmit={event=>void saveAddress(event)}>
+        <Label htmlFor="engine-api-address">{t('engine.apiAddress')}</Label>
+        <div className="inline wrap">
+          <Input id="engine-api-address" autoComplete="off" spellCheck={false} value={address??engine.api_address} disabled={locked}
+            aria-invalid={!!issue} onChange={event=>{setAddress(event.target.value);setIssue(undefined);}}/>
+          <Button size="sm" type="submit" disabled={locked||!address?.trim()||address===engine.api_address}>{t('engine.apiAddressSave')}</Button>
+        </div>
+      </form>
+      {issue&&<div role="alert"><IssueText issue={issue}/></div>}
+      <small>{t('engine.apiAddressHelp')}</small>
+    </>}
     <form className="preference-row" onSubmit={event=>void save(event)}>
       <Label htmlFor="engine-api-key">{t('engine.apiKey')}</Label>
       <div className="inline wrap">
@@ -88,7 +109,7 @@ function ApiSettings({engine,state,run,locked}:{engine:EngineState;state:State;r
     </Label>}
     {!engine.api.tools_ready&&<div className="engine-install"><p role="status">{t('h3Setup.apiToolsMissing')}</p>
       <Install feature="video-tools" state={state} label={t('engine.telaToolsDownload',{size:bytes(engine.api.tools_size)})}/></div>}
-    <small>{t(provider.anchor_end?'engine.apiLimits':'engine.apiLimitsFirst',{seconds:provider.anchor_end
+    <small>{t(provider.id==='custom'?'engine.apiLimitsCustom':provider.anchor_end?'engine.apiLimits':'engine.apiLimitsFirst',{seconds:provider.anchor_end
       ?`${provider.durations[0]}–${provider.durations[provider.durations.length-1]}`:provider.durations.join(' / ')})}</small>
   </div>;
 }

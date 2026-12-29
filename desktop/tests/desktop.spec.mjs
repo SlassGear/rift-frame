@@ -1703,6 +1703,46 @@ test('Hosted H3 API needs only a key, asks before publishing pictures, and never
   }
 });
 
+test('A custom H3 service takes an address on this computer and refuses any other',async({},testInfo)=>{
+  const root=await mkdtemp(path.join(tmpdir(),'h3-custom-api-'));
+  const profile=path.join(root,'studio');
+  let app;
+  try {
+    await preset(profile);
+    app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:'',RIFT_FRAME_TELA_ENGINE:''});
+    const page=await app.firstWindow();
+    await page.getByRole('button',{name:/^ComfyUI · /}).click();
+    const settings=page.getByRole('dialog',{name:'Settings'});
+    await settings.getByText('H3 engine',{exact:true}).click();
+    await settings.getByRole('radio',{name:/Hosted H3 API/}).click();
+    const address=settings.getByLabel('Service address',{exact:true});
+    await expect(address).toHaveCount(0);
+    await settings.getByLabel('Service',{exact:true}).selectOption('custom');
+    await expect(address).toHaveValue('http://127.0.0.1:8289');
+    await expect(settings.getByText(/3–15 s/)).toBeVisible();
+    const save=settings.getByRole('button',{name:'Save address'});
+    await expect(save).toBeDisabled();
+    await address.fill('http://192.168.1.5:8289');
+    await save.click();
+    await expect(settings.getByRole('alert')).toContainText('192.168.1.5 is not this computer');
+    await expect(address).toHaveValue('http://192.168.1.5:8289');
+    expect((await state(page)).engine.api_address).toBe('http://127.0.0.1:8289');
+    await settings.screenshot({path:testInfo.outputPath('h3-engine-custom.png'),animations:'disabled'});
+    await address.fill('localhost:9000/');
+    await expect(settings.getByRole('alert')).toHaveCount(0);
+    await save.click();
+    await expect(address).toHaveValue('http://localhost:9000');
+    await expect.poll(async()=>(await state(page)).engine.api_address).toBe('http://localhost:9000');
+    await settings.getByLabel('API key',{exact:true}).fill('not-a-real-token');
+    await settings.getByRole('button',{name:'Save',exact:true}).click();
+    await expect.poll(async()=>(await state(page)).engine.api.providers.find(row=>row.id==='custom').has_key).toBe(true);
+    expect(JSON.stringify(await state(page))).not.toContain('not-a-real-token');
+  } finally {
+    await cleanupDesktop(app);
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
 test('native ComfyUI needs the local weights even when a hosted H3 API is ready',async({},testInfo)=>{
   const root=await mkdtemp(path.join(tmpdir(),'h3-native-entry-'));
   const profile=path.join(root,'studio'), workshop=path.join(profile,'workshop'), target=path.join(root,'project');

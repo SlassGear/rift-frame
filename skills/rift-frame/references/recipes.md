@@ -59,6 +59,9 @@ rift-frame generate Walk --directions S
 
 ModelScope also needs `engine set --publish-pictures`, which lets anyone read the uploaded references. Ask for that by itself.
 
+A program on this computer that speaks MiniMax's V2 API works too: `engine set --engine api --provider custom --address
+http://127.0.0.1:8289`. Its token is the API key of `custom`.
+
 ## Use the export in a game engine
 
 There is no engine-specific export. Each clip and size has its own folder with `animation.json`: `loop`, `pivot`, and per

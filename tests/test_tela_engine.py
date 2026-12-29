@@ -297,7 +297,7 @@ class TelaEngineTests(unittest.TestCase):
 
     def test_engine_choice_validates(self):
         choice = install.EngineChoice(self.root)
-        api = dict(api_provider="minimax", api_publish=False)
+        api = dict(api_provider="minimax", api_address=install.API_ADDRESS, api_publish=False)
         self.assertEqual(choice.get(), dict(engine="comfyui", vram_budget="auto", ram_budget="auto", spark=False, **api))
         self.assertEqual(choice.set("tela", "8gb"), dict(engine="tela", vram_budget="8gb", ram_budget="auto", spark=False, **api))
         self.assertEqual(choice.set(ram_budget="16gb")["ram_budget"], "16gb")

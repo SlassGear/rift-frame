@@ -90,7 +90,7 @@ WORKER = {
                            {"method": "=see KIT", "params": "=see KIT"}),
     "kit.cancel": CliCommand(("setup online", "setup models", "setup pack", "setup bundle"), {"id": "=Ctrl+C"}),
     "engine.select": CliCommand("engine set", {"engine": "engine", "vram_budget": "vram", "ram_budget": "ram", "spark": "spark",
-                                               "api_provider": "provider", "api_publish": "publish_pictures"}),
+                                               "api_provider": "provider", "api_address": "address", "api_publish": "publish_pictures"}),
     "api.key": CliCommand("engine api-key", {"provider": "provider", "key": "=stdin or the environment, never an argument"}),
     "matting.path": CliCommand("matting path"),
     "matting.update": CliCommand("matting update", {"quiet": "=a command always reports", "max_age": "=always asks again"}),

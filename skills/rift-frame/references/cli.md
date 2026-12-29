@@ -125,7 +125,7 @@ Applied after the palette, to previews and exports only. Off by default.
 | `setup pack` | GPU runtime | |
 | `setup bundle` | Offline bundle | Only inspects without `--install` or `--create` |
 | `kakunouko` | The rest of the page for components and models | Repair, move a folder, space and clean-up, check-up: `rift-frame kakunouko --help`. All SG tools share these files; ask before `clean` and `locations move` |
-| `engine show`, `engine set` | Engine | `api` may cost money |
+| `engine show`, `engine set` | Engine | `api` may cost money; `--address` is for `--provider custom` |
 | `engine install-tela`, `engine api-tools` | Install | |
 | `engine api-key` | API key | The user runs this one |
 | `native open` | Open native ComfyUI | Runs until stopped; needs the local runtime and weights with any engine |

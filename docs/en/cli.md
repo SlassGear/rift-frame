@@ -74,3 +74,5 @@ The default data directory matches the desktop app. If only legacy H3 Character 
 ## API Keys
 
 `rift-frame engine api-key <provider>` reads the key from the `RIFT_FRAME_API_KEY` environment variable or `stdin`—never as a command-line argument—and never prints it back. Using the `api` engine may incur provider charges per generated clip. ModelScope requires publishing uploaded reference images publicly; acknowledge this first with `rift-frame engine set --publish-pictures`.
+
+For a program on this computer that speaks the MiniMax V2 API, use `custom`: `rift-frame engine set --engine api --provider custom --address http://127.0.0.1:8289`, then store its token with `rift-frame engine api-key custom`. The address must be on this computer (`127.0.0.1`, `localhost`, or `[::1]`); see [External H3 API](desktop.md#external-h3-api).
