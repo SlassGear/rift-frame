@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 import yaml
 
+import support  # noqa: F401
 from rift_frame import core, delivery, extraction, generation, normals, recipe, workflow, reference
 from rift_frame.studio import runtime
 

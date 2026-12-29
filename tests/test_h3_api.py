@@ -11,6 +11,7 @@ from unittest import mock
 
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame import core
 from rift_frame.studio import h3_api, install, runtime
 from rift_frame.studio.messages import Notice
@@ -196,7 +197,7 @@ class H3ApiTests(unittest.TestCase):
         self.addCleanup(studio.close)
         studio.h3_status = {"phase": "checking"}
         self.enterContext(mock.patch.object(h3_api, "tools", return_value=["ffprobe", "ffmpeg"]))
-        self.enterContext(mock.patch.object(studio.models, "inspect", return_value=dict(ready=False, files=[])))
+        self.enterContext(mock.patch.object(studio.models, "inspect", return_value=dict(ready=False, files=[], problem=None)))
         self.enterContext(mock.patch.object(studio.runtime, "available", return_value=False))
         studio.engine.set("api", api_provider="modelscope")
 

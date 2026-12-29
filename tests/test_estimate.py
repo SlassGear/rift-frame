@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import support  # noqa: F401
 from rift_frame.studio import estimate, runtime
 
 

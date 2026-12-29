@@ -1,13 +1,35 @@
 // Runs the Electron e2e suite without showing windows on the developer's desktop.
 // On Linux the suite always runs inside Xvfb; Electron is forced to X11 there (see launch() in the spec),
 // otherwise a Wayland session would put the windows on the real screen.
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
 const args = [cli, 'test', ...process.argv.slice(2)];
 const env = {...process.env};
 delete env.WAYLAND_DISPLAY;
+
+// Found with the real home: version managers look for their settings there.
+if (!env.RIFT_FRAME_PYTHON) {
+  const windows = process.platform === 'win32';
+  const local = path.resolve('..', '.venv', windows ? 'Scripts/python.exe' : 'bin/python');
+  if (existsSync(local)) env.RIFT_FRAME_PYTHON = local;
+  else {
+    try {
+      env.RIFT_FRAME_PYTHON = execFileSync(windows ? 'python' : 'python3', ['-c', 'import sys; print(sys.executable)'], {encoding: 'utf8'}).trim();
+    } catch { /* The tests of an installed app may bring theirs. */ }
+  }
+}
+// The models and settings that all SG tools share must not be this computer's own.
+let home;
+if (!env.RIFT_FRAME_TEST_HOME) {
+  home = mkdtempSync(path.join(tmpdir(), 'rift-frame-e2e-'));
+  Object.assign(env, {RIFT_FRAME_TEST_HOME: home, HOME: home, USERPROFILE: home, SLASSGEAR_HOME: path.join(home, 'slassgear')});
+}
+
 let result;
 if (process.platform === 'linux' && !process.env.RIFT_FRAME_TEST_XVFB) {
   if (spawnSync('xvfb-run', ['--help'], {stdio: 'ignore'}).error) {
@@ -19,4 +41,5 @@ if (process.platform === 'linux' && !process.env.RIFT_FRAME_TEST_XVFB) {
 } else {
   result = spawnSync(process.execPath, args, {stdio: 'inherit', env});
 }
+if (home) rmSync(home, {recursive: true, force: true, maxRetries: 5});
 process.exit(result.status ?? 1);

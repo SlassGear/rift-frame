@@ -8,18 +8,17 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
-import zipfile
 from unittest import mock
 
 import numpy as np
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame import core
 from rift_frame.reference import prepare_reference
-from rift_frame.studio import bundle, install, runtime, tela, tela_worker
+from rift_frame.studio import install, runtime, tela, tela_worker
 from rift_frame.studio.messages import Notice
 
 
@@ -38,7 +37,7 @@ class FakeEngine:
     """Stands in for libtela: records the request and returns solid frames of the requested size."""
     calls = []
 
-    def __init__(self, root, rows, progress=None):
+    def __init__(self, root, rows, progress=None, library=None):
         self.rows, self.progress = rows, progress
 
     def render(self, prompt, seed, width, height, frames, sheets=()):
@@ -104,7 +103,7 @@ class TelaEngineTests(unittest.TestCase):
 
     def pack(self):
         pack = mock.Mock()
-        pack.location.return_value = self.root / "engine"
+        pack.engine.return_value = self.root / "engine", None
         pack.tools_dir.return_value = self.root / "ffmpeg" / "bin"
         pack.version, pack.beta = "v0.5.26", False
         return pack
@@ -312,51 +311,6 @@ class TelaEngineTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             choice.set(vram_budget="7gb")
 
-    def archive(self, name="tela.tar.gz"):
-        stage = self.root / "stage" / "tela-release"
-        (stage / "lib").mkdir(parents=True)
-        (stage / "lib" / tela.library_name()).write_bytes(b"not really a library")
-        (stage / "bin").mkdir()
-        (stage / "bin" / tela.library_name()).write_bytes(b"not really a library")
-        path = self.root / name
-        with tarfile.open(path, "w:gz") as tar:
-            tar.add(stage, arcname="tela-release")
-        return path
-
-    def tools_archive(self, name="ffmpeg.tar.xz"):
-        stage = self.root / "stage" / "ffmpeg-build"
-        (stage / "bin").mkdir(parents=True)
-        for tool in install.ffmpeg_tools():
-            (stage / "bin" / tool).write_bytes(b"not really ffmpeg")
-        path = self.root / name
-        with tarfile.open(path, "w:xz") as tar:
-            tar.add(stage, arcname="ffmpeg-build")
-        return path
-
-    def pinned(self, path, tools):
-        """Pin the given test archives in place of the real tela and FFmpeg releases."""
-        asset = dict(name=path.name, size=path.stat().st_size, sha256=digest(path))
-        pin = dict(name=tools.name, size=tools.stat().st_size, sha256=digest(tools))
-        return asset, pin, contextlib.ExitStack()
-
-    def patch_locks(self, stack, asset, pin, gpu=""):
-        stack.enter_context(mock.patch.object(install, "tela_asset", return_value=(dict(version="v9", repo="a/b"), asset)))
-        stack.enter_context(mock.patch.object(install, "ffmpeg_asset", return_value=(dict(version="n1", base="https://x/"), pin)))
-        stack.enter_context(mock.patch.dict("os.environ", {"RIFT_FRAME_TELA_ENGINE": "", "RIFT_FRAME_TELA_GPU": gpu}))
-
-    def library_archive(self, content=b"our turing library"):
-        folder = "bin" if os.name == "nt" else "lib"
-        path = self.root / "tela-rtx20.zip"
-        with zipfile.ZipFile(path, "w") as out:
-            out.writestr(f"{folder}/{tela.library_name()}", content)
-            out.writestr("BUILD.txt", "built from source")
-        return path
-
-    def patch_library(self, stack, library):
-        row = dict(name=library.name, size=library.stat().st_size, sha256=digest(library))
-        stack.enter_context(mock.patch.object(install, "rtx20_asset", return_value=(dict(base="https://ours/"), row)))
-        return row
-
     def test_each_gpu_gets_the_library_that_can_run_on_it(self):
         def build(name, cc):
             return tela.gpu_build(dict(name="NVIDIA " + name, cc=cc))
@@ -381,137 +335,6 @@ class TelaEngineTests(unittest.TestCase):
         with mock.patch.object(install.subprocess, "run",
                                return_value=mock.Mock(stdout=json.dumps(dict(stage="gpu", gpu=row)) + "\n")):
             self.assertEqual(install.driver_gpu.__wrapped__(), row)
-
-    def test_rtx20_gets_our_library_inside_the_official_package(self):
-        path, tools, library = self.archive(), self.tools_archive(), self.library_archive()
-        asset, pin, stack = self.pinned(path, tools)
-        with stack:
-            self.patch_locks(stack, asset, pin, gpu="7.5 NVIDIA GeForce RTX 2060")
-            row = self.patch_library(stack, library)
-            pack = install.TelaPack(self.root / "home")
-            self.assertEqual(pack.missing_size(), asset["size"] + row["size"] + pin["size"])
-            damaged = self.root / "damaged.zip"
-            damaged.write_bytes(library.read_bytes()[:-1] + b"x")
-            with self.assertRaises(ValueError):
-                pack.install(path, tools_archive=tools, library_archive=damaged)
-            self.assertFalse(pack.root.exists())
-            status = pack.install(path, tools_archive=tools, library_archive=library)
-            self.assertTrue(status["ready"] and status["beta"])
-            self.assertEqual(status["gpu"], "NVIDIA GeForce RTX 2060")
-            self.assertEqual(pack.root.name, "tela-v9-rtx20")
-            self.assertEqual(tela.library_path(pack.root).read_bytes(), b"our turing library")
-            self.assertTrue((pack.root / "BUILD-rtx20.txt").is_file())
-            # Another card in the same computer does not use this folder, and going back finds it again.
-            with mock.patch.dict("os.environ", {"RIFT_FRAME_TELA_GPU": "8.9 NVIDIA GeForce RTX 4070"}):
-                newer = install.TelaPack(self.root / "home")
-                self.assertFalse(newer.ready())
-                newer.install(path)
-                self.assertEqual(tela.library_path(newer.root).read_bytes(), b"not really a library")
-            self.assertTrue(install.TelaPack(self.root / "home").ready())
-            # A newer pinned library replaces the installed one.
-            stack.enter_context(mock.patch.object(install, "rtx20_asset", return_value=(dict(base=""), dict(row, sha256="0" * 64))))
-            self.assertFalse(install.TelaPack(self.root / "home").ready())
-
-    def test_unsupported_gpu_is_named_and_nothing_large_downloads(self):
-        path, tools = self.archive(), self.tools_archive()
-        asset, pin, stack = self.pinned(path, tools)
-        with stack:
-            self.patch_locks(stack, asset, pin, gpu="7.5 NVIDIA GeForce GTX 1660")
-            download = stack.enter_context(mock.patch.object(install, "download"))
-            pack = install.TelaPack(self.root / "home")
-            self.assertFalse(pack.status()["ready"])
-            self.assertEqual(pack.status()["issue"], {"key": "engine.telaGpu", "values": {"gpu": "NVIDIA GeForce GTX 1660"}})
-            with self.assertRaises(Notice) as caught:
-                pack.install()
-            self.assertEqual(caught.exception.key, "engine.telaGpu")
-            download.assert_not_called()
-            # An offline bundle still brings the FFmpeg tools, which other features use.
-            pack.install(path, tools_archive=tools)
-            self.assertTrue(pack.tools_ready() and pack.complete())
-            self.assertFalse(pack.root.exists() or pack.ready())
-
-    def test_bundle_carries_the_rtx20_library_or_says_what_still_downloads(self):
-        path, tools, library = self.archive("tela-linux-x86_64.tar.gz"), self.tools_archive(), self.library_archive()
-        asset, pin, stack = self.pinned(path, tools)
-        manifest = self.root / "rift-frame-offline.json"
-        info = dict(schema=bundle.SCHEMA, schema_version=1, release=install.RELEASE, models=[],
-                    tela=dict(archive=path.name, size=asset["size"], sha256=asset["sha256"], ffmpeg=dict(pin)))
-        with stack:
-            self.patch_locks(stack, asset, pin, gpu="7.5 NVIDIA GeForce RTX 2080")
-            row = self.patch_library(stack, library)
-            pack = install.TelaPack(self.root / "home")
-            core.write_json(manifest, info)
-            self.assertEqual(bundle.Bundle(manifest).tela_status(pack)["download"], row["size"])
-            info["tela"]["rtx20"] = dict(row, sha256="0" * 64)
-            core.write_json(manifest, info)
-            with self.assertRaises(Notice) as caught:
-                bundle.Bundle(manifest)
-            self.assertEqual(caught.exception.key, "bundle.telaMismatch")
-            info["tela"]["rtx20"] = row
-            core.write_json(manifest, info)
-            offline = bundle.Bundle(manifest)
-            self.assertNotIn("download", offline.tela_status(pack))
-            pack.install(offline.tela, tools_archive=offline.tela_tools, library_archive=offline.tela_library)
-            self.assertTrue(offline.tela_status(pack)["installed"])
-            library.unlink()
-            fresh = install.TelaPack(self.root / "other")
-            self.assertEqual(offline.tela_status(fresh)["issue"]["values"], {"file": library.name})
-
-    def test_pack_installs_only_the_pinned_archive(self):
-        path, tools = self.archive(), self.tools_archive()
-        asset, pin, stack = self.pinned(path, tools)
-        with stack:
-            self.patch_locks(stack, asset, pin)
-            pack = install.TelaPack(self.root / "home")
-            self.assertFalse(pack.ready())
-            status = pack.install(path, tools_archive=tools)
-            self.assertTrue(status["ready"])
-            self.assertTrue((pack.root / "installed.json").is_file())
-            self.assertEqual(pack.tools_dir(), pack.tools_root / "bin")
-            other = self.root / "other.tar.gz"
-            other.write_bytes(path.read_bytes() + b"x")
-            fresh = install.TelaPack(self.root / "home2")
-            with self.assertRaises(ValueError):
-                fresh.install(other, tools_archive=tools)
-            self.assertFalse(fresh.ready())
-
-    def test_refused_tela_file_is_tried_again_and_then_explained(self):
-        path, tools = self.archive(), self.tools_archive()
-        asset, pin, stack = self.pinned(path, tools)
-        with stack:
-            self.patch_locks(stack, asset, pin)
-            stack.enter_context(mock.patch.object(install, "DENIED_WAITS", (0,)))
-            pack, real, refuse = install.TelaPack(self.root / "home"), open, [1]
-
-            def opened(target, mode="r", *args, **kwargs):
-                if "w" in mode and refuse[0]:
-                    refuse[0] -= 1
-                    raise PermissionError(13, "Permission denied", str(target))
-                return real(target, mode, *args, **kwargs)
-            stack.enter_context(mock.patch.object(tarfile, "bltn_open", opened))
-            self.assertTrue(pack.install(path, tools_archive=tools)["ready"])
-            refuse[0] = 99
-            other = install.TelaPack(self.root / "home2")
-            with self.assertRaises(Notice) as caught:
-                other.install(path, tools_archive=tools)
-            self.assertEqual((caught.exception.key, caught.exception.values["folder"]), ("setup.denied", str(other.home)))
-            self.assertEqual(list(other.root.parent.iterdir()), [])
-
-    def test_install_from_040_only_adds_the_ffmpeg_tools(self):
-        path, tools = self.archive(), self.tools_archive()
-        asset, pin, stack = self.pinned(path, tools)
-        with stack:
-            self.patch_locks(stack, asset, pin)
-            pack = install.TelaPack(self.root / "home")
-            pack.install_engine(path, lambda _: None, lambda: False, 1, 1)  # what 0.4.0 left behind
-            status = pack.status()
-            self.assertEqual((status["ready"], status["engine_ready"], status["tools_ready"]), (False, True, False))
-            self.assertEqual(status["size"], pin["size"])
-            with mock.patch.object(install, "download") as fetched:
-                fetched.side_effect = lambda url, target, *a, **k: target.parent.mkdir(parents=True, exist_ok=True) \
-                    or target.write_bytes(tools.read_bytes())
-                self.assertTrue(pack.install()["ready"])
-            self.assertEqual([c.args[0] for c in fetched.call_args_list], [install.GITHUB_MIRRORS[0] + "https://x/" + tools.name])
 
     def test_use_tools_puts_the_pinned_folder_first_and_checks_it_runs(self):
         if os.name == "nt":
@@ -548,6 +371,20 @@ class TelaEngineTests(unittest.TestCase):
                 tela.load(self.root)
         self.assertEqual(order, ["utf8", "load"])
 
+    def test_a_library_outside_the_release_gets_the_cuda_libraries_of_the_release(self):
+        root, library = self.root / "tela", self.root / "rtx20" / tela.library_name()
+        folder = root / ("bin" if os.name == "nt" else "lib")
+        folder.mkdir(parents=True)
+        for name in (*tela.CUDA_LIBRARIES, tela.library_name()):
+            (folder / name).touch()
+        opened = []
+        with mock.patch.object(tela.os, "add_dll_directory", create=True), \
+                mock.patch.object(tela, "use_utf8_paths"), \
+                mock.patch.object(tela.ctypes, "CDLL", side_effect=lambda path, *_, **__: opened.append(Path(path)) or mock.MagicMock()):
+            with self.assertRaises(ValueError):  # the stand-in library has no matching ABI
+                tela.load(root, library)
+        self.assertEqual(opened, [*(folder / name for name in tela.CUDA_LIBRARIES), library])
+
     @unittest.skipUnless(os.name == "nt", "the Windows C runtime")
     def test_windows_runtime_code_page_becomes_utf8(self):
         crt = ctypes.CDLL("ucrtbase")
@@ -557,45 +394,6 @@ class TelaEngineTests(unittest.TestCase):
         # std::filesystem::path::string() in tela.dll asks this function which code page to use.
         # By string: inside a class Python would rewrite the leading underscores.
         self.assertEqual(getattr(crt, "___lc_codepage_func")(), 65001)
-
-    def test_bundle_tela_entry_must_match_lock(self):
-        path, tools = self.archive("tela-linux-x86_64.tar.gz"), self.tools_archive()
-        asset, pin, stack = self.pinned(path, tools)
-        info = dict(schema=bundle.SCHEMA, schema_version=1, release=install.RELEASE, models=[],
-                    tela=dict(archive=path.name, size=asset["size"], sha256=asset["sha256"], ffmpeg=dict(pin)))
-        manifest = self.root / "rift-frame-offline.json"
-        core.write_json(manifest, info)
-        with stack:
-            self.patch_locks(stack, asset, pin)
-            offline = bundle.Bundle(manifest)
-            pack = install.TelaPack(self.root / "home")
-            self.assertEqual(offline.tela_status(pack), dict(included=True, installed=False,
-                                                             size=asset["size"] + pin["size"], issue=None, skipped=False))
-            pack.install(offline.tela, tools_archive=offline.tela_tools)
-            self.assertTrue(offline.tela_status(pack)["installed"])
-            info["tela"]["ffmpeg"]["sha256"] = "0" * 64
-            core.write_json(manifest, info)
-            with self.assertRaises(Notice) as caught:
-                bundle.Bundle(manifest)
-            self.assertEqual(caught.exception.key, "bundle.telaMismatch")
-            info["tela"]["ffmpeg"] = dict(pin)
-            info["tela"]["sha256"] = "0" * 64
-            core.write_json(manifest, info)
-            with self.assertRaises(Notice) as caught:
-                bundle.Bundle(manifest)
-            self.assertEqual(caught.exception.key, "bundle.telaMismatch")
-
-    def test_bundle_without_ffmpeg_reports_the_tela_archive_only(self):
-        path, tools = self.archive("tela-linux-x86_64.tar.gz"), self.tools_archive()
-        asset, pin, stack = self.pinned(path, tools)
-        manifest = self.root / "rift-frame-offline.json"
-        core.write_json(manifest, dict(schema=bundle.SCHEMA, schema_version=1, release=install.RELEASE, models=[],
-                                       tela=dict(archive=path.name, size=asset["size"], sha256=asset["sha256"])))
-        with stack:
-            self.patch_locks(stack, asset, pin)
-            offline = bundle.Bundle(manifest)  # a 0.4.0 bundle: Studio downloads the tools afterwards
-            self.assertIsNone(offline.tela_tools)
-            self.assertIsNone(offline.tela_status(install.TelaPack(self.root / "home"))["issue"])
 
 
 if __name__ == "__main__":

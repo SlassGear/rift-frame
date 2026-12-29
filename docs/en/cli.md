@@ -7,7 +7,7 @@
 ## Installation
 
 - **From Desktop App**: **Settings → General → Command-Line Tool**. It uses the Python runtime bundled with the desktop app and stays in sync automatically across app upgrades; see [Desktop Manual — Command-Line Tool](desktop.md#command-line-tool).
-- **Via uv**: `uv tool install --python 3.12 git+https://github.com/SlassGear/rift-frame` installs the latest code from `main`; append `@<tag>` to pin a specific release. A `uv` install does not ship GPU runtime pack checksums and therefore cannot download runtime packs online, but it automatically reuses any runtime pack already installed by the desktop app in the default data directory, or you can point to a local environment with `rift-frame setup runtime`, or use the external H3 API.
+- **Via uv**: `uv tool install --python 3.12 git+https://github.com/SlassGear/rift-frame` installs the latest code from `main`; append `@<tag>` to pin a specific release. Finding and downloading weights and the GPU runtime needs the [kakunouko](https://github.com/SlassGear/kakunouko/releases) program on `PATH`, or named by `RIFT_FRAME_KAKUNOUKO`; the desktop app brings its own. Whatever the desktop app or another SG tool has installed is reused. You can also point to a local environment with `rift-frame setup runtime`, or use the external H3 API.
 
 The Python bundled inside the desktop app omits OpenCV, so `normals`, `verify-normals`, `assemble`, and `verify` fail with `cli.package` and require a `uv` or source install.
 

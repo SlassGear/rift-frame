@@ -48,7 +48,7 @@ def parser():
     q = add("validate"); q.add_argument("character", type=Path)
     q = add("normalize-master"); q.add_argument("source", type=Path)
     q.add_argument("--output", required=True, type=Path); q.add_argument("--root-x", required=True, type=float)
-    q = add("download-models"); q.add_argument("--models-dir", default=setup.model_root(), type=Path)
+    q = add("download-models"); q.add_argument("--models-dir", type=Path, help="Folder for new models, from now on and for all SG tools (default: the current one)")
     q = add("prepare-runtime")
     q.add_argument("--runtime", required=True, type=Path); q.add_argument("--models-dir", default=setup.model_root(), type=Path)
     q.add_argument("--model-files", type=Path, help="YAML map of model ID to existing file path")
@@ -145,6 +145,8 @@ def main():
     args = parser().parse_args()
     try:
         result = execute(args)
+        if result is None:
+            return  # `kakunouko` has written its own answer.
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if isinstance(result, dict) and result.get("exit_code"):
             sys.exit(result["exit_code"] if result["exit_code"] > 0 else 2)

@@ -1,8 +1,8 @@
 name: tela library for RTX 20-series
 
 # Official tela releases contain code for RTX 30/40/50 only, although the source supports Turing (sm_75). This builds
-# just the engine library from the pinned upstream commit; Studio puts it into the official package on those cards.
-# The archives are published by hand and pinned in src/rift_frame/data/tela.lock.json.
+# just the engine library from the pinned upstream commit; on those cards Studio loads it instead of the official one.
+# The archives are published by hand and pinned in src/rift_frame/data/components.json.
 on:
   workflow_dispatch:
   push:
@@ -102,7 +102,7 @@ jobs:
             -DTELA_TESTS=OFF -DTELA_ROOFLINE_BENCH=OFF "${flags[@]}"
           cmake --build build --parallel --target "$target"
           test -f "build/$target"
-      - name: Check the library inside the official package
+      - name: Check the library with the official package
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

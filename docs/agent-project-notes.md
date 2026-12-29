@@ -30,7 +30,7 @@
 
 ## 删除旧的 Release
 
-- 删 GitHub 上的旧 Release 前，先看当前版本的 `src/rift_frame/data/tela.lock.json` 还从哪些 Release 下载，并先问用户。`v0.4.1`（只剩 FFmpeg 两个文件）和 `tela-v0.5.26-rtx20` 仍在用，不能删。
-- 每个版本的 GPU 运行包放在它自己的 Release 里，删掉它，还在用那一版的人就不能再安装 GPU 环境。
+- 删 GitHub 上的旧 Release 前，先看当前版本的 `src/rift_frame/data/components.json` 还从哪些 Release 下载，并先问用户。`v0.4.1`（只剩 FFmpeg 两个文件）、`tela-v0.5.26-rtx20` 和 `v0.14.1`（GPU 运行包）仍在用，不能删。其他 SG 工具也从 `v0.14.1` 下载这个运行包。
+- 0.14.1 及更早版本的 GPU 运行包在各自版本的 Release 里，之后的在 `runtime-<号>` 里。删掉哪个，还在用对应应用版本的人就不能再安装 GPU 环境。
 
 原因：删除不可撤回，而这些依赖只写在锁文件里，很容易漏看。

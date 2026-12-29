@@ -624,11 +624,14 @@ def tela_request(attempt, spec, frozen, pack, choice, models):
     if pins:
         pins = ["none"] * prompt_refs + pins
     budget = choice["vram_budget"]
-    rows = tela.options({key: models[key]["path"] for key in models}, settings, pack.location(),
+    root, library = pack.engine()
+    if not root:
+        raise Notice("h3Setup.telaMissing", "Download tela in Settings first")
+    rows = tela.options({key: models[key]["path"] for key in models}, settings, root,
                         first=str(keyframe), last=str(keyframe) if anchor_end else None, prompt_refs=prompt_refs,
                         pins=pins, vram_budget=None if budget == "auto" else budget, spark=choice.get("spark", False))
     tools = pack.tools_dir()
-    return dict(engine_root=str(pack.location()), engine_version=pack.version, options=rows, prompt=frozen["prompt"],
+    return dict(engine_root=str(root), library=library and str(library), engine_version=pack.version, options=rows, prompt=frozen["prompt"],
                 tools=str(tools) if tools else None,
                 seed=int(spec["seed"]), width=width, height=height, frames=settings["frames"], fps=settings["fps"],
                 sheets=sheets, target=str(attempt / "tela"),

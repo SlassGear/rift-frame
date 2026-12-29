@@ -20,7 +20,7 @@ Review the model licenses in [THIRD_PARTY.md](../../../THIRD_PARTY.md), and rese
 .venv/bin/rift-frame download-models
 ```
 
-Downloads follow the pinned revisions, file sizes, and SHA-256 digests in `data/models.lock.json`. Files write to `.part` first and rename only after verification passes. Existing files that fail checksum verification are never overwritten; interrupted downloads retain `.part` files so you can inspect or resume without blindly redownloading large weights.
+The [kakunouko](https://github.com/SlassGear/kakunouko/releases) program does the downloads: run `python desktop/package.py kit` first, or put it on `PATH`. File sizes and SHA-256 digests are pinned in `data/components.json`, and a file gets its name only after verification. Existing files that fail verification are never overwritten; run the command again to resume an interrupted download.
 
 The default shared model directory is `~/Models/shared` (override with `--models-dir /absolute/path`). H3 weights organize under `diffusion_models/`, `text_encoders/`, and `vae/`, and ToonOut stores at `toonout/toonout.pth`. When sharing a directory with Asset Workbench, existing SHA-256-verified weights are reused automatically without redownloading.
 

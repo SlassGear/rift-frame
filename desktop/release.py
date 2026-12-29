@@ -1,15 +1,16 @@
 """Release chores that must not be done by hand; docs/releasing.md says when to run each.
 
     python desktop/release.py bump 0.15.0
-    python desktop/release.py offline --models PREVIOUS_MODELS_DIR --output NEW_EMPTY_DIR
+    python desktop/release.py offline --models PREVIOUS_MODELS_DIR --output NEW_DIR
 
 `offline` downloads the release of this checkout's version with `gh`.
 """
 import argparse
-import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -25,10 +26,8 @@ PLACES = (
     ("pyproject.toml", r'(?m)^(version = ")([\d.]+)(")', 1),
     ("src/rift_frame/__init__.py", r'(__version__ = ")([\d.]+)(")', 1),
     ("src/rift_frame/studio/install.py", r'(?m)^(RELEASE = "v)([\d.]+)(")', 1),
-    ("desktop/package.py", r'(?m)^(VERSION = "v)([\d.]+)(")', 1),
     ("desktop/package.json", r'(?m)^(  "version": ")([\d.]+)(")', 1),
     ("desktop/package-lock.json", r'("name": "rift-frame-desktop",\s+"version": ")([\d.]+)(")', 2),
-    ("docs/desktop.md", r"(例如 |`h3-runtime-v)(\d+\.\d+\.\d+)( 只用|-…`)", 2),
 )
 
 
@@ -66,17 +65,23 @@ def gh(*args):
     subprocess.run(["gh", *args, "-R", GITHUB], check=True)
 
 
-def digest(path):
-    with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def fetch(tag, folder, *names):
     """Download release assets that are not in `folder` yet."""
     folder.mkdir(parents=True, exist_ok=True)
     missing = [name for name in names if not (folder / name).is_file()]
     if missing:
         gh("release", "download", tag, "--dir", str(folder), *(part for name in missing for part in ("--pattern", name)))
+
+
+def place(source, target):
+    """Hard links keep the folder from doubling the weights on the same disk."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(source, target)
+    except OSError as error:
+        # Btrfs subvolumes and other disks refuse hard links (EXDEV); say so before a long full copy.
+        print(f"Copying {source.name} ({source.stat().st_size / 1e9:.1f} GB): cannot hard-link ({error.strerror})", flush=True)
+        shutil.copyfile(source, target)
 
 
 def web_tool(url, folder):
@@ -91,48 +96,46 @@ def web_tool(url, folder):
     return folder  # package.py checks the ZIP against the manifest
 
 
-def offline(args):
-    """The Windows folder shared on Quark: the installer beside rift-frame-offline/ with everything Studio imports."""
-    from package import place
+def fill_bundle(bundle, version, models=None, features=(), platform="windows-x64"):
+    """What the app imports, with every file checked against data/components.json. It can be stopped and run again."""
+    from libkakunouko import Kit
+    from package import fetch_kit
     from rift_frame import setup
 
-    version, out = current(), args.output
-    if out.exists() and any(out.iterdir()):
-        raise SystemExit("Choose an empty output folder")
-    cache = args.cache / version
-    installer, runtime = f"Rift-Frame-{version}-win-x64.exe", f"h3-runtime-v{version}-windows-x64-cu130"
-    fetch("v" + version, cache, installer, runtime + ".json")
-    parts = json.loads((cache / (runtime + ".json")).read_text(encoding="utf-8"))["parts"]
-    fetch("v" + version, cache, *(part["name"] for part in parts))
-    lock = json.loads((REPO / "src/rift_frame/data/tela.lock.json").read_text(encoding="utf-8"))
-    archives = {}
-    for option, base, assets in (("--tela-archive", None, lock["assets"]), ("--tela-rtx20-archive", lock["rtx20"]["base"], lock["rtx20"]["assets"]),
-                                 ("--ffmpeg-archive", lock["ffmpeg"]["base"], lock["ffmpeg"]["assets"])):
-        name = assets["windows-x64"]["name"]
-        base = base or f"https://github.com/{lock['repo']}/releases/download/{lock['version']}/"
-        archives[option] = cache / name
-        if not archives[option].is_file():
-            subprocess.run(["curl", "-fL", "--retry", "3", "-C", "-", "-o", str(cache / name) + ".part", base + name], check=True)
-            Path(str(cache / name) + ".part").replace(cache / name)
-    tools = {f"--{name}-tool": web_tool(url, cache / name) for name, url in WEB_TOOLS.items()}
-    bundle = out / "rift-frame-offline"
-    options = {"--runtime-manifest": cache / (runtime + ".json"), "--models-root": args.models, **archives, **tools}
-    # Checks every weight and archive against its lock; about 52 GB are read.
-    subprocess.run([sys.executable, str(HERE / "package.py"), "offline-bundle", "--output", str(bundle),
-                    *(str(part) for pair in options.items() for part in pair)], check=True)
-    optional = []
-    for model in (row for rows in setup.reference_models().values() for row in rows):
-        relative = setup.model_path(Path("models"), model)
-        source = setup.model_path(args.models, model)
-        print("Verifying", model["id"], flush=True)
-        if source.stat().st_size != model["size"] or digest(source) != model["sha256"]:
-            raise SystemExit(f"Weight does not match the model lock: {source}")
-        place(source, bundle / relative)
-        optional.append(f"{model['sha256']}  {relative.as_posix()}\n")
-    (bundle / "SHA256SUMS-optional-models.txt").write_text("".join(sorted(optional, key=lambda row: row.split()[1])), encoding="utf-8")
-    text = (HERE / "offline-optional-models.txt").read_text(encoding="utf-8").replace("{version}", version)
-    (bundle / "可选模型说明.txt").write_text(text, encoding="utf-8")
-    place(cache / installer, out / installer)
+    for row in setup.components()["components"]:
+        source, target = row["kind"] == "model" and models and models / row["path"], bundle / "models" / row.get("path", "")
+        if source and source.is_file() and not target.exists():
+            place(source, target)
+    last = None
+
+    def show(step):
+        nonlocal last
+        if (step["stage"], step.get("file")) != last:
+            last = step["stage"], step.get("file")
+            print(*last, flush=True)
+
+    with Kit(fetch_kit(HERE / "kit"), setup.COMPONENTS, version) as kit:
+        kit.create_bundle(bundle, list(features), platform=platform, progress=show)
+    setup.write_notices(bundle)
+
+
+def offline(args):
+    """The Windows folder shared on Quark: the installer beside rift-frame-offline/ with everything Studio imports."""
+    from package import copy_web_tool
+    from rift_frame import setup
+
+    version, out, cache = current(), args.output, args.cache / current()
+    installer, bundle = f"Rift-Frame-{version}-win-x64.exe", out / "rift-frame-offline"
+    fetch("v" + version, cache, installer)
+    # Folders and settings of the tools on this computer stay out of it.
+    os.environ["SLASSGEAR_HOME"] = str(cache / "slassgear")
+    fill_bundle(bundle, version, args.models)
+    for name, url in WEB_TOOLS.items():
+        shutil.rmtree(bundle / name, ignore_errors=True)
+        setup.add_sums(bundle, [path for path, _ in copy_web_tool(web_tool(url, cache / name), bundle / name)])
+    shutil.copyfile(HERE / "offline-readme.txt", bundle / "说明.txt")
+    if not (out / installer).exists():
+        place(cache / installer, out / installer)
     files = [path for path in out.rglob("*") if path.is_file()]
     print(f"{out}: {len(files)} files, {sum(path.stat().st_size for path in files)} bytes")
 
@@ -144,8 +147,8 @@ def main():
     command.add_argument("version")
     command.set_defaults(run=bump)
     command = sub.add_parser("offline", help="Build the Windows offline folder")
-    command.add_argument("--models", required=True, type=lambda p: Path(p).expanduser().resolve(strict=True),
-                         help="Folder with the four required and five optional weights, e.g. of the previous offline folder")
+    command.add_argument("--models", type=lambda p: Path(p).expanduser().resolve(strict=True),
+                         help="Folder with weights, e.g. of the previous offline folder; what it lacks is downloaded")
     command.add_argument("--output", required=True, type=lambda p: Path(p).expanduser().resolve())
     command.set_defaults(run=offline)
     for command in sub.choices.values():

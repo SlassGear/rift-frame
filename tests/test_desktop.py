@@ -1,22 +1,17 @@
 import base64
 from fractions import Fraction
-import hashlib
-import io
 import json
-import os
 from pathlib import Path
-import tarfile
 import tempfile
-import time
 import unittest
 from unittest import mock
 
 from PIL import Image, ImageDraw
 import numpy as np
 
+import support  # noqa: F401
 from rift_frame import core, workflow
 from rift_frame.studio import install, pixels, project, runtime
-from rift_frame.studio.messages import Notice
 
 
 def fixture(target, x):
@@ -201,179 +196,6 @@ class ProjectTests(unittest.TestCase):
             (self.root / "assets").symlink_to(self.root.parent, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, "symlinked"):
                 self.p.owned("assets", project.uid())
-
-
-class InstallTests(unittest.TestCase):
-    def setUp(self):
-        t = tempfile.TemporaryDirectory(prefix="Studio packs ")
-        self.addCleanup(t.cleanup)
-        self.root = Path(t.name)
-
-    def test_model_paths_remain_usable_when_existing_content_changes(self):
-        locked = b"fixture model bytes"
-        row = dict(id="tiny", size=len(locked), sha256=hashlib.sha256(locked).hexdigest(), subdir="vae", file="tiny.bin")
-        source = self.root / "external weights"
-        (source / "vae").mkdir(parents=True)
-        target = source / "vae/tiny.bin"
-        target.write_bytes(locked)
-        with mock.patch.object(install.setup, "models", return_value=[row]):
-            registry = install.Models(self.root / "app")
-            self.assertTrue(registry.select(source)["ready"])
-            self.assertEqual(registry.paths()["tiny"]["path"], str(target.resolve()))
-            self.assertFalse((self.root / "app/vae").exists())
-            target.write_bytes(b"bad")
-            with mock.patch.object(core, "digest", side_effect=AssertionError("do not hash existing weights")):
-                self.assertTrue(registry.obtain(lambda _: None)["ready"])
-            self.assertEqual(target.read_bytes(), b"bad")
-
-    def test_download_checks_only_new_model_content(self):
-        new = b"new model bytes"
-        existing = b"local model variant"
-        meta = dict(size=len(new), sha256=hashlib.sha256(new).hexdigest(), subdir="vae", repo="a/b", revision="rev")
-        rows = [{**meta, "id": name, "file": name + ".bin"} for name in ("local", "new")]
-        folder = self.root / "weights"
-        (folder / "vae").mkdir(parents=True)
-        (folder / "vae/local.bin").write_bytes(existing)
-        response = io.BytesIO(new)
-        response.status, response.headers = 200, {}
-        with mock.patch.object(install.setup, "models", return_value=rows), \
-                mock.patch.object(install.urllib.request, "urlopen", return_value=response), \
-                mock.patch.object(core, "digest", wraps=core.digest) as digest:
-            registry = install.Models(self.root / "app")
-            self.assertFalse(registry.select(folder)["ready"])
-            self.assertTrue(registry.obtain(lambda _: None)["ready"])
-            digest.assert_called_once()
-            self.assertEqual(digest.call_args.args[0].name, "new.bin.part")
-        self.assertEqual((folder / "vae/local.bin").read_bytes(), existing)
-        self.assertEqual((folder / "vae/new.bin").read_bytes(), new)
-
-    def runtime_fixture(self, *, escape=False):
-        name = install.runtime_name()
-        part = self.root / f"{name}.tar.gz.part01"
-        with tarfile.open(part, "w:gz") as tar:
-            stub = self.root / "stage"
-            paths = [install.interpreter(stub), stub / "sources/comfy/main.py",
-                     stub / "sources/birefnet/birefnet/models/birefnet.py"]
-            for p in paths:
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(b"fixture")
-                tar.add(p, p.relative_to(stub).as_posix())
-            if escape:
-                tar.add(paths[-1], "../../outside")
-        meta = dict(schema_version=1, release=install.RELEASE, platform=install.platform_id(), comfy=workflow.COMFY_REVISION,
-                    birefnet=workflow.NODE_REVISION, parts=[dict(name=part.name, size=part.stat().st_size, sha256=core.digest(part))])
-        path = self.root / f"{name}.json"
-        core.write_json(path, meta)
-        return path, part
-
-    def test_offline_runtime_receipt_and_no_network(self):
-        path, _ = self.runtime_fixture()
-        with mock.patch.object(install.urllib.request, "urlopen", side_effect=AssertionError("unexpected download")):
-            pack = install.RuntimePack(self.root / "app", core.digest(path))
-            self.assertTrue(pack.install(path)["ready"])
-            self.assertTrue(install.interpreter(pack.root).exists())
-            source = install.RuntimePack(pack.home)
-            self.assertTrue(source.ready(development=True))
-            self.assertFalse(source.ready())
-
-    def test_corrupt_part_keeps_runtime_uninstalled(self):
-        path, part = self.runtime_fixture()
-        part.write_bytes(b"bad")
-        pack = install.RuntimePack(self.root / "app", core.digest(path))
-        with self.assertRaisesRegex(ValueError, "Invalid or incomplete"):
-            pack.install(path)
-        self.assertFalse(pack.root.exists())
-
-    def refuse(self, name, times):
-        """Make the system refuse to create `name` that many times, as security software does."""
-        real, left = open, [times]
-
-        def opened(path, mode="r", *args, **kwargs):
-            if "w" in mode and os.path.basename(str(path)) == name and left[0] > 0:
-                left[0] -= 1
-                raise PermissionError(13, "Permission denied", str(path))
-            return real(path, mode, *args, **kwargs)
-        self.enterContext(mock.patch.object(tarfile, "bltn_open", opened))
-        self.enterContext(mock.patch.object(install, "DENIED_WAITS", (0, 0)))
-        return left
-
-    def test_runtime_file_refused_for_a_moment_is_written_again(self):
-        path, _ = self.runtime_fixture()
-        left = self.refuse("main.py", 2)
-        pack = install.RuntimePack(self.root / "app", core.digest(path))
-        self.assertTrue(pack.install(path)["ready"])
-        self.assertEqual(left, [0])
-        self.assertEqual((pack.root / "sources/comfy/main.py").read_bytes(), b"fixture")
-
-    def test_refused_runtime_file_names_the_folder_to_trust(self):
-        path, part = self.runtime_fixture()
-        self.refuse("main.py", 99)
-        pack, streams, real = install.RuntimePack(self.root / "app", core.digest(path)), [], Path.open
-
-        def opened(source, *args, **kwargs):
-            stream = real(source, *args, **kwargs)
-            if source.name == part.name:
-                streams.append(stream)
-            return stream
-        with mock.patch.object(Path, "open", opened), self.assertRaises(Notice) as caught:
-            pack.install(path)
-        self.assertEqual(caught.exception.key, "setup.denied")
-        self.assertTrue(streams)
-        self.assertEqual(caught.exception.values, {"file": "main.py", "folder": str(pack.home)})
-        self.assertTrue(all(stream.closed for stream in streams))
-        self.assertEqual(list(pack.root.parent.iterdir()), [])
-
-    def test_refused_move_of_the_unpacked_runtime_is_tried_again(self):
-        path, _ = self.runtime_fixture()
-        pack = install.RuntimePack(self.root / "app", core.digest(path))
-        real, calls = Path.replace, []
-
-        def replace(source, target):
-            if Path(target) == pack.root:
-                calls.append(source)
-                if len(calls) == 1:
-                    raise PermissionError(13, "Access is denied", str(source), None, str(target))
-            return real(source, target)
-        with mock.patch.object(install, "DENIED_WAITS", (0,)), mock.patch.object(Path, "replace", replace):
-            self.assertTrue(pack.install(path)["ready"])
-        self.assertEqual(len(calls), 2)
-
-    def test_locked_leftovers_do_not_hide_why_unpacking_failed(self):
-        path, _ = self.runtime_fixture()
-        self.refuse("main.py", 99)
-        pack = install.RuntimePack(self.root / "app", core.digest(path))
-        with mock.patch.object(install, "remove_tree", return_value=False), self.assertRaises(Notice) as caught:
-            pack.install(path)
-        self.assertEqual(caught.exception.key, "setup.denied")
-        left = list(pack.root.parent.iterdir())
-        self.assertEqual(len(left), 1)
-        old = time.time() - 2 * install.STALE_STAGING
-        os.utime(left[0], (old, old))
-        with self.assertRaises(Notice):
-            pack.install(path)
-        self.assertEqual(list(pack.root.parent.iterdir()), [])
-
-    def test_waiting_for_a_refused_file_can_be_stopped(self):
-        path, _ = self.runtime_fixture()
-        left = self.refuse("main.py", 99)
-        pack = install.RuntimePack(self.root / "app", core.digest(path))
-        with mock.patch.object(install, "DENIED_WAITS", (60,)), self.assertRaises(InterruptedError):
-            pack.install(path, cancelled=lambda: left[0] < 99)
-
-    def test_archive_cannot_escape_install_directory(self):
-        path, _ = self.runtime_fixture(escape=True)
-        pack = install.RuntimePack(self.root / "app", core.digest(path))
-        with self.assertRaises(tarfile.FilterError):
-            pack.install(path)
-        self.assertFalse(pack.root.exists())
-        self.assertFalse((self.root / "app/outside").exists())
-
-    def test_offline_runtime_must_match_app_release_manifest_pin(self):
-        path, _ = self.runtime_fixture()
-        pack = install.RuntimePack(self.root / "app", "0" * 64)
-        with self.assertRaisesRegex(ValueError, "pinned Release SHA-256"):
-            pack.install(path)
-        self.assertFalse(pack.root.exists())
 
 
 class ProviderTests(unittest.TestCase):

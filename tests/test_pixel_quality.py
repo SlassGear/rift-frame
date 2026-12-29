@@ -8,6 +8,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame import core
 from rift_frame.studio import pixels, project, worker
 from rift_frame.studio.aw import chroma

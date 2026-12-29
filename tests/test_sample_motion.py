@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 from PIL import Image, ImageDraw
 
+import support  # noqa: F401
 from rift_frame import generation, workflow
 from rift_frame.core import digest
 from rift_frame.studio import locomotion, runtime

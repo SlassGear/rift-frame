@@ -29,6 +29,8 @@ const makeTranslator = (locale: Locale): Translator => (key, values) => catalogs
     return value === undefined ? `{${name}}` : Array.isArray(value) ? listValue(locale, name, value) : String(value);
   });
 const translators = {en: makeTranslator('en'), 'zh-CN': makeTranslator('zh-CN')};
+/** For texts that are made before a component shows them. */
+export const textIn = (locale: Locale): Translator => translators[locale];
 const I18n = createContext({locale: 'en' as Locale, t: translators.en});
 
 export function Language({locale, children}: {locale: Locale; children: ReactNode}) {

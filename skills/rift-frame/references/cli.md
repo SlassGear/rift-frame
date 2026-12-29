@@ -118,12 +118,13 @@ Applied after the palette, to previews and exports only. Off by default.
 | `setup show` | Settings > H3 | What is missing |
 | `setup check` | Check H3 | Starts the engine once |
 | `setup online` | Download everything | About 50 GB |
-| `setup sources` | Download sources | |
-| `setup models` | Weights folder | `--folder` reuses weights; `--download` fetches about 50 GB |
+| `setup sources` | Download sources | Automatic, or one address each for models and packs |
+| `setup models` | Storage locations | `--folder` is searched and filled first, earlier folders stay in use; `--download` fetches about 50 GB |
 | `setup optional-models` | Reference motion models | |
 | `setup runtime` | Local runtime | Not in the packaged app |
 | `setup pack` | GPU runtime | |
-| `setup bundle` | Offline bundle | Only inspects without `--install` |
+| `setup bundle` | Offline bundle | Only inspects without `--install` or `--create` |
+| `kakunouko` | The rest of the page for components and models | Repair, move a folder, space and clean-up, check-up: `rift-frame kakunouko --help`. All SG tools share these files; ask before `clean` and `locations move` |
 | `engine show`, `engine set` | Engine | `api` may cost money |
 | `engine install-tela`, `engine api-tools` | Install | |
 | `engine api-key` | API key | The user runs this one |

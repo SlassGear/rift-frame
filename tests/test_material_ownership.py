@@ -1,6 +1,7 @@
 import unittest,tempfile
 from pathlib import Path
 import numpy as np
+import support  # noqa: F401
 from rift_frame import materials,core,normals
 class MaterialOwnershipTests(unittest.TestCase):
     def setUp(self):

@@ -1,6 +1,7 @@
 import unittest
 import numpy as np
 from PIL import Image
+import support  # noqa: F401
 from rift_frame import matting
 
 class ChromaMattingTests(unittest.TestCase):

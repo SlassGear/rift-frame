@@ -9,12 +9,12 @@ Windows x64 下载 NSIS 的 `Rift-Frame-*-win-x64.exe`。Linux x64 下载 `Rift-
 Rift Frame 从 0.9.0 起使用新名字，0.8.0 及更早的版本叫 H3 Character Studio。
 
 - **数据**：Rift Frame 第一次启动时，如果数据目录里还没有 `Rift Frame` 文件夹，就把旧的 `H3 Character Studio` 文件夹整体改名过去（Windows 在 `%APPDATA%`，Linux 在 `~/.config`），偏好设置、模型目录设置和 tela 都随之保留，不用重新下载权重。只改名，不复制也不删除；最近项目、手选的运行环境和 ComfyUI 记录里指向旧文件夹的路径随之改到新位置，之后只用新文件夹，不再读旧位置。搬迁记录写在新文件夹的 `user-data-move.log`。
-- **GPU 运行包**：运行包和 Studio 版本一一对应，例如 0.14.1 只用 `h3-runtime-v0.14.1-…`，旧版运行包不会被使用，之后每次升级也一样。升级后在 **设置 → H3 生成** 里联网补齐，或导入同版本的离线包（权重和 tela 原地复用，只补运行包）。应用里没有删除旧运行包的按钮；新运行包就绪后，可以手动删除数据目录里的旧版本以腾出空间：`workshop/runtimes/` 下除当前版本 `h3-runtime-v<版本>-…` 以外的文件夹，以及 `workshop/downloads/` 下旧版本的 `h3-runtime-…` 下载缓存文件夹（如有）（Windows 在 `%APPDATA%\Rift Frame\workshop\`，Linux 在 `~/.config/Rift Frame/workshop/`）。
+- **GPU 运行包**：0.14.1 装好的运行包直接沿用，更早版本的运行包要在 **设置 → H3 生成** 里联网补齐或导入离线包。旧版本留在 `workshop/runtimes/` 和 `workshop/downloads/` 下的运行包和下载缓存不再使用，可以手动删除（Windows 在 `%APPDATA%\Rift Frame\workshop\`，Linux 在 `~/.config/Rift Frame/workshop/`）。仍在使用的那一份会列在 **占用与清理** 里，不要删。
 - **旧版还开着时**：先关掉 H3 Character Studio 再启动 Rift Frame。旧版启动的 ComfyUI 有时会在旧版退出后继续运行，这时也不能搬：它会按旧路径继续写文件，Rift Frame 也认不出它，会再加载一份权重。检测到旧版或它的 ComfyUI 还在运行、或改名失败时，Rift Frame 说明原因后退出，两个位置都不动，下次启动再试。ComfyUI 还在时结束那个 python 进程（Windows 用任务管理器）或重启电脑即可；一直失败时可以自己把旧文件夹移到新位置。
 - **两个文件夹都在时**：用 `Rift Frame`，旧文件夹原样保留，可在确认不需要后自己删除。删除前先看新文件夹的 `workshop/runtimes`、`workshop/engines` 和 `workshop/tools` 是不是指向旧文件夹的链接（运行过改名前开发版的机器上会有，Windows 上是目录联接）；是的话先把旧文件夹里对应的目录移过来替换链接，否则删掉旧文件夹会让运行包或 tela 一起失效。
 - **Windows 安装**：安装包的应用标识随改名变了，Rift Frame 的安装程序认不出旧版，不会替换或卸载它，两者并存，开始菜单和桌面上的 H3 Character Studio 快捷方式也还在。确认 Rift Frame 能正常打开后，到 **设置 → 应用** 卸载 H3 Character Studio；卸载不会删除数据目录。固定到任务栏的旧图标要换成新的。
 - **Linux**：压缩包里的可执行文件改名为 `rift-frame-desktop`，桌面文件改为 `io.github.slassgear.rift-frame.desktop`；自己写的启动器或快捷方式要跟着改，旧的 AppImage 可以直接删除。
-- **离线包**：只认 `rift-frame-offline-*.json`。离线包本来就只能用于同版本的安装包，旧版的 `h3-offline-*.json` 不再适用；已经导入的权重和 tela 原地复用。
+- **离线包**：0.9.0 之后的 `rift-frame-offline-*` 离线包仍可导入，和本版一致的文件会用上，其余联网补齐。
 - **ComfyUI 节点**：Studio 自带节点改名为 `RiftFrameReference`、`RiftFrameRawFrames` 和 `RiftFrameMotion…`，分类为 **Rift Frame**。自己保存的 ComfyUI 工作流里的旧节点（`H3Character…`、`H3Motion…`）要删掉后重新选新节点；升级前生成的任务用 **打开原生 ComfyUI** 时同样会显示缺节点。0.12.0 起 `RiftFrameMotionTimeline` 改读采样好的帧（输入为 `timeline` 和 `timeline_sha256`），自己保存的工作流里要重新添加这个节点。**按原设置重试** 会按新节点重新生成工作流，不受影响。
 - **升级前没完成的任务**：升级前已经提交给 ComfyUI、还没完成或结果未知的 H3 任务，升级后都显示 **结果未知**，详情说明它来自改名前的版本。点 **作废**，再点 **按原设置重试**；不会自动重送。还没提交的排队任务不受影响。
 - **命令行和开发变量**：命令只剩 `rift-frame`，Python 包名为 `rift-frame`（模块 `rift_frame`）。环境变量统一改用 `RIFT_FRAME_` 前缀（如 `RIFT_FRAME_PYTHON`、`RIFT_FRAME_DEV_RUNTIME`、`RIFT_FRAME_TELA_ENGINE`），旧的 `H3_STUDIO_…` 等不再读取。用 `rift-frame prepare-runtime` 准备过的环境：先把新版 wheel 装进它的 `venv`，再对同一目录只带 `--runtime` 运行一次 `rift-frame prepare-runtime --runtime <目录>`（venv 里还没有新 wheel 时会报错）。目录已准备过时，这条命令只补写新的节点目录 `data/custom_nodes/RiftFrame`，源码、依赖和模型路径不变；旧的 `H3CharacterStudio` 节点目录不再加载，可以删掉。
@@ -25,7 +25,9 @@ Rift Frame 从 0.9.0 起使用新名字，0.8.0 及更早的版本叫 H3 Charact
 
 ### 新版本提示
 
-Studio 启动时向 `https://slassgear.com/downloads/h3-character-studio/latest.json` 发一次 GET，读取最新版本号和简短说明，整个请求最多 8 秒。成功的结果存在工作目录的 `update-check.json`，6 小时内重复启动直接沿用；失败不保存，下次启动再试。请求只带通用的 User-Agent，不带任何用户、设备或项目信息。不用 GitHub，因为国内常连不上。有更新的版本时，主界面顶部出现提示：**前往下载页** 在浏览器打开 `https://slassgear.com/downloads/#h3-character-studio`（地址写在应用里，不取自网络），**跳过此版本** 后同一版本不再提示，关闭按钮只在本次运行内隐藏。Studio 不会自动下载或安装更新，用户从下载页下载安装包后手动安装，项目和模型权重保留。**设置 → 常规 → 更新** 可关闭启动时检查，或点 **立即检查**。连不上网站时不弹提示，只在设置里显示。网站端由 slassgear-home 从下载目录生成该文件，发版更新下载页时一并更新。
+Studio 启动时向 `https://slassgear.com/downloads/h3-character-studio/latest.json` 发一次 GET，读取最新版本号和简短说明，整个请求最多 8 秒。成功的结果存在工作目录的 `update-check.json`，6 小时内重复启动直接沿用；失败不保存，下次启动再试。请求只带通用的 User-Agent，不带任何用户、设备或项目信息。不用 GitHub，因为国内常连不上。有更新的版本时，主界面顶部出现提示：**前往下载页** 在浏览器打开 `https://slassgear.com/downloads/#h3-character-studio`（地址写在应用里，不取自网络），**跳过此版本** 后同一版本不再提示，关闭按钮只在本次运行内隐藏。用户从下载页下载安装包后手动安装，项目和模型权重保留。**设置 → 常规 → 更新** 可关闭启动时检查，或点 **立即检查**。连不上网站时不弹提示，只在设置里显示。网站端由 slassgear-home 从下载目录生成该文件，发版更新下载页时一并更新。
+
+应用内更新已经接好但没有启用：`desktop/update.json` 里还没有发布记录的地址和公钥，所以现在显示的是上面这种提示。填好并发版后，**设置 → 常规 → 更新** 换成应用内更新：检查带签名的发布记录，由用户点下载，校验后由用户点 **重启并安装**。有任务在运行时不会安装。
 
 ## 新建、保存与打开
 
@@ -99,14 +101,14 @@ Studio 启动时向 `https://slassgear.com/downloads/h3-character-studio/latest.
 
 让动作卡跟着一段真人或参考视频做动作。不导入视频的工程画布不变。
 
-- **导入**：**添加动作 → 从参考视频创建…** 选一段 MP4、MOV、WebM、MKV 或 M4V（不超过 4 GB），Studio 新建一张单向自定义动作卡，并在角色参考卡下方出现 **参考动作** 卡；该卡也可直接 **导入视频**。视频复制进工程 `assets/`，再转出一段 VP9 预览供界面播放和拖动，原视频不改。读视频用固定版本的 FFmpeg 组件（和 tela、外部 H3 API 用的是同一份），没有时在首次使用参考视频时自动下载（约 57–82 MB）；离线使用要先导入带 FFmpeg 的离线包。每个工程最多 16 段。
+- **导入**：**添加动作 → 从参考视频创建…** 选一段 MP4、MOV、WebM、MKV 或 M4V（不超过 4 GB），Studio 新建一张单向自定义动作卡，并在角色参考卡下方出现 **参考动作** 卡；该卡也可直接 **导入视频**。视频复制进工程 `assets/`，再转出一段 VP9 预览供界面播放和拖动，原视频不改。读视频用固定版本的 FFmpeg 组件（和 tela、外部 H3 API 用的是同一份），没有时在首次使用参考视频时自动下载；离线使用要先导入带 FFmpeg 的离线包。每个工程最多 16 段。
 - **选片段**：在视频上定开始和结束（可取播放位置），填 **素材速度**：慢放素材填 0.3，Studio 按真实速度换算帧数，选出不超过的最大 H3 帧数（17k+5，22–260），并显示末尾不用的秒数。**镜头看到的是人物的** 正面、背面、左侧或右侧，用来提示哪个方向的卡适合骨骼控制。
 - **框人物与提取**：在片段首帧上拖框圈住人物（**整个画面** 适合单人、固定镜头）。选 **跟随部位**：全身、上半身、右臂或左臂，只跟部分时腿和站姿保持角色自己的。**提取骨骼** 是一项 GPU 任务（RT-DETR 跟踪 + SDPose 全身关键点），需要 **参考动作模型**。改片段、速度、框或跟踪方式都会作废已有骨骼。
 - **审阅**：原视频按真实速度循环，旁边是骨骼和叠加动图，下面列出有出界点或跳点的帧。**确认可用** 后卡片标为已确认；卡片在有骨骼控制动作卡依赖它且未确认时提示下一步。
 - **动作来源**：独立动作卡的 **参数 → 动作来源** 可选 **提示词**（默认，原有行为）、**骨骼控制** 或 **参考视频**。走跑卡不提供。选了参考动作后，帧数默认取它能覆盖的最长长度，参数里可以调小：帧数越少越省显存，动作在中途结束（12 GB 显卡上 768 画布的骨骼控制在 175 帧可以跑，260 帧会显存不足）。显存不足时任务会直接说明，不再只报 ComfyUI 失败。
   - **骨骼控制**：生成前先在实际参考画布上读出角色自身的骨骼，把参考骨骼按体型和跟随部位套上去，逐帧接 FunControlNet（强度默认 1）。背面方向（N、NE、NW）不画脸部点。默认只锚首帧。视频视角和卡的方向不一致时会提示，并给出改用合适方向或改用参考视频的按钮。武器等物件不在骨骼里，靠参考图和提示词。**去拖影**（默认关）按半速生成再隔帧取用，快速挥动不再糊成拖影，代价是可用片段减半。
   - **参考视频**：把这段真实速度的视频整体交给 Singularity Ref2VA，固定 12 步、euler/beta，并加 turbo LoRA；需要角色设定图，片段 2–15 秒，需要 **参考视频生成模型**。
-- **模型**：两组模型都是可选的，不影响「H3 就绪」。在 **设置 → H3 生成 → 高级设置** 里每组可一键下载（按固定大小和 SHA-256 校验），或对单个文件 **选择已有文件** 原地引用。tela 引擎不支持参考动作，动作卡会说明。
+- **模型**：两组模型都是可选的，不影响「H3 就绪」，在 **设置 → H3 生成 → 运行环境与模型** 里安装，或给单个文件 **使用已有文件**。tela 引擎不支持参考动作，动作卡会说明。
 - **分享**：分享包总带骨骼数据和预览动图；原视频常是别人的作品，默认不带，在分享对话框勾选 **附带参考原视频** 才打包。收到不带视频的工程仍可用骨骼控制，但改片段或用参考视频生成需要重新导入视频。
 - **任务快照**：生成时冻结骨骼文件、套用后的控制文件和来源摘要，进入任务目录，重试用同一份。
 
@@ -131,30 +133,35 @@ Studio 启动时向 `https://slassgear.com/downloads/h3-character-studio/latest.
 
 点击顶部 H3 状态会直接打开 **设置 → H3 生成**。准备资源期间可以关闭设置继续使用画布，重新打开会显示当前进度。导入完成只表示资源已生效，顶部显示 **就绪** 后才可以生成。若启动失败，可在同一页重试。
 
-- **选择离线包**。点 **获取离线包** 打开官方下载页。在有网络的设备下载匹配 Studio 版本和平台的整包，原样拷贝目录，再选其中的 `rift-frame-offline-<版本>-<平台>.json`。运行包清单和 `.partNN` 分卷以及 `models/`（如有）须留在旁边。找不到匹配整包时可联网补齐，或展开页面上的制作说明。
-- **审阅离线包**。先看将导入和仍需补齐的资源，逐项内容可展开查看。带权重时默认 **复制到模型目录**，不覆盖已有文件。完整权重也可 **原地使用**，此后不要移动离线包。重选当前正在原地使用的包时会显示实际方式。若换了模型目录、补了缺失文件或腾出了空间，点 **重新审阅**。包内抠图工坊或节拍台损坏不会阻止有效的 H3 资源导入。格式和校验规则见下文[离线包格式](#离线包格式)。
-- **联网补齐缺项**。页面显示预估大小。按固定 SHA-256 校验运行包和缺少的权重，可取消，之后可续传。NVIDIA 驱动由系统提供，不需要 CUDA Toolkit。
-- **高级设置**默认折叠，里面可以选本地运行环境、导入旧式运行包清单、选择模型文件夹、准备参考动作的两组可选模型和配置下载源。模型下载源默认为自动：每个文件依次尝试 ModelScope、hf-mirror 和 Hugging Face，连不上、缺文件或内容不符时换下一个，并从已下载的位置继续。填了自定义地址（兼容 Hugging Face）就只用它，失败时不换源；想固定用 Hugging Face 可填 `https://huggingface.co`。运行包、tela 和 FFmpeg 发布在 GitHub，默认先走公共镜像 `gh-proxy.com` 的两个节点，连不上、内容不符或持续低于 512 KB/s 时换下一个，最后直连 GitHub；都慢时用其中最快的。镜像由第三方运营，能看到你的 IP 和下载的文件名。运行包填了自定义地址就只用它，tela 和 FFmpeg 不受影响。ModelScope 按 `master` 取文件，所有来源的内容都按固定 SHA-256 校验。0.12.0 及更早版本保存的 ModelScope 选项按自动处理。首次使用的模型目录为 `~/Models/shared`，文件结构为 `diffusion_models/`、`text_encoders/`、`vae/` 和 `toonout/toonout.pth`。四份权重约 51.8 GB。直接引用已有权重时仅检查预期文件是否存在，导入与下载仍校验内容。ToonOut 加工缓存按文件元数据和运行环境区分输入，不把它当作内容校验。
+- **联网补齐缺项**。一次装齐所选引擎缺少的内容，显示进度和剩余时间，可以取消，之后续传。NVIDIA 驱动由系统提供，不需要 CUDA Toolkit。
+- **运行环境与模型**。逐项安装 H3 运行环境、权重、tela、FFmpeg 组件和参考动作的两组可选模型。**检查并修复** 重新下载缺失或损坏的文件。每个权重都可以 **使用已有文件**，不复制。
+- **存放位置**。模型、运行环境和更新安装包各有自己的文件夹，都可以改到别的磁盘。可以只让新内容放到新文件夹，或把已有内容一起搬过去；搬动时先复制并校验，再删除原件。默认的模型文件夹是 `~/Models/shared`，结构为 `diffusion_models/`、`text_encoders/`、`vae/` 和 `toonout/toonout.pth`，四份权重约 51.8 GB。
+- **下载源**。默认自动：模型依次尝试 ModelScope、hf-mirror 和 Hugging Face；运行环境、tela 和 FFmpeg 发布在 GitHub，先走公共镜像 `gh-proxy.com`，最后直连 GitHub。镜像由第三方运营，能看到你的 IP 和下载的文件名。填了自定义地址就只用它，不再换源；模型镜像要兼容 Hugging Face。
+- **占用与清理**、**体检**。前者只能删除由 SG 工具安装、并且没有工具再需要的内容；后者检查显卡、磁盘、组件和网络，不改动任何内容。
+
+这些内容由 [kakunouko](https://github.com/SlassGear/kakunouko) 保管，所有 SG 工具共用：别的工具已经装好的权重和运行环境不会再下载一次，存放位置和下载源的设置也是共用的。每个文件的大小和 SHA-256 固定在 `src/rift_frame/data/components.json`，所有来源都按它校验。用户自己放好的权重，文件名和大小都对就直接使用，安装或修复时才读内容校验。0.14.1 及更早版本选过的模型文件夹、单个文件和下载源会在第一次启动时带过来，原文件不移动、不改名、不删除。
+
+生成、处理或启动 H3 期间，修复、清理、搬动文件夹和直接使用离线包里的模型会先拒绝，等空闲后再试。
 
 ### 离线包格式
 
-离线包是一个 `rift-frame-offline-<版本>-<平台>.json` 加同目录文件：运行包清单与 `.partNN` 分卷、与模型目录同结构且不压缩的 `models/`，以及可选的 `matting/`、`cadence/`、tela 和 FFmpeg。分卷是为了放进 FAT32 盘，传输中断时也不必从头再来。任何部分都可以省略，例如只带权重。
+离线包是一个文件夹：运行环境、tela 和 FFmpeg 的压缩包放在根目录，权重在与模型文件夹同结构的 `models/` 下，另有可选的 `matting/`、`cadence/` 和一个 `rift-frame-offline-<版本>-<平台>.json`。点 **导入离线包** 后选这个文件夹。没有网络时，先在别的电脑上点 **获取离线包** 打开官方下载页，下载后原样拷贝整个文件夹。大的压缩包分成多卷，为了放进 FAT32 盘。任何部分都可以省略，例如只带权重；导入后还缺什么，页面会列出来。其他 SG 工具的离线包里有共用的内容时，也可以导入。
 
-- 离线包 JSON 本身不受信任。运行包清单必须等于安装包内固定的 SHA-256，每份权重的 id、大小、SHA-256 和路径必须与 `models.lock.json` 一致，所以离线包带不进别的权重或运行环境。
-- 导入时边读边校验。复制模式先写 `.part`，通过后再改名，不覆盖已有权重；原地使用先在原位置校验全部权重，再把 `models/` 设为模型目录，免得重复占用约 52 GB。用户自己放好的权重仍只按路径引用、不读内容；导入和下载的文件都校验后才用。
-- 运行包分卷直接流式解压，每片结束时核对哈希，不拼临时整包。失败时丢弃整个暂存目录，并指出出错的分卷。Studio 自己下载的分卷在安装后删除，用户离线目录里的文件不动。
-- 根目录总是附有 `LICENSE`、`THIRD_PARTY.md`、`MiniMax-H3-LICENSE.txt` 和 `NOTICE`。拷贝离线包时要一起保留；导入不检查它们。
-- 联网准备、导入和下载都在后台进行，显示进度，可以取消，再次开始时续传已下载的部分。镜像只改变下载地址，内容仍按固定哈希校验。
+- 离线包里的内容和 JSON 都不受信任：每个文件的大小和 SHA-256 必须与 `components.json` 一致，所以离线包带不进别的权重或运行环境。
+- **复制到模型文件夹** 边复制边校验，不覆盖已有文件；**直接使用离线包里的模型** 先在原位置校验，再把 `models/` 记为一个模型文件夹，不重复占用空间，之后不要移动离线包。两种方式都不改动离线包。
+- 包内抠图工坊或节拍台损坏时只提示，不影响其他内容导入。
+- 根目录总是附有 `LICENSE`、`THIRD_PARTY.md`、`MiniMax-H3-LICENSE.txt` 和 `NOTICE`。拷贝离线包时要一起保留。
+- **制作离线包** 可以选要带上的内容：本机已有的权重直接复制，其余下载到离线包里；中断后对同一个文件夹再做一次会接着做。官方离线包超过 GitHub Release 的单文件上限，由 SlassGear 通过网盘分发。
 
-安装运行包、tela 或 FFmpeg 时提示 **系统拒绝写入或移动** 某个文件（例如 `vcruntime140.dll`），通常是安全软件拦下了刚解压的程序文件。Studio 会先自动重试约 10 秒；仍被拒绝时，在安全软件的拦截或隔离记录里放行该文件，把提示中的 `workshop` 文件夹加入信任区，再重试。已下载的分卷会保留，不用重新下载。
+安装时提示系统拒绝写入某个文件（例如 `vcruntime140.dll`），通常是安全软件拦下了刚解压的程序文件。会先自动重试；仍被拒绝时，在安全软件的拦截或隔离记录里放行该文件，把 **存放位置** 里的运行环境文件夹加入信任区，再重试。已下载的部分会保留。
 
 ### H3 引擎
 
 **设置 → H3 生成 → H3 引擎** 可选 ComfyUI（默认）、tela（实验）或外部 H3 API（见下节）。前两者使用同一套权重、提示词、种子和采样日程；抠图、像素加工和导出不变，ToonOut 仍由 H3 运行包执行，所以 tela 也需要运行包。
 
-- tela 是 [sfumato-ai/tela](https://github.com/sfumato-ai/tela) 的原生 CUDA 引擎，版本和压缩包 SHA-256 固定在 `src/rift_frame/data/tela.lock.json`。选中后在同一页 **下载 tela**，或导入带 tela 的离线包；解压到 Studio 数据目录的 `engines/tela-<版本>/`。开发时可用环境变量 `RIFT_FRAME_TELA_ENGINE=<解压目录>` 指向已有构建。
-- **显卡**：tela 支持 RTX 20 系及更新的显卡，Studio 通过 NVIDIA 驱动识别第一块显卡。**RTX 20 系为 Beta**（含 TITAN RTX、Quadro RTX、T4 和 CMP 40HX／50HX），尚未在真机上测试：官方发布包没有这一系的代码，Studio 会多下载一个用同版源码编译的小文件，装到 `engines/tela-<版本>-rtx20/`。生成失败时请改用 ComfyUI，并反馈任务目录里的 `tela.log`。GTX 16 系和更早的显卡没有所需的计算单元，A100 也不受支持，设置页会直接说明。
-- tela 读首尾帧和姿势图时按名字调用 `ffprobe` 和 `ffmpeg`，它的发布包不带这两个程序。Studio 固定一份 LGPL 版 FFmpeg（同在 `tela.lock.json`），和 tela 一起下载或随离线包导入，解压到 `engines/ffmpeg-<版本>/`；渲染子进程启动前把它的 `bin/` 放到 PATH 最前，就绪检查时先运行一次 `ffprobe -version` 和 `ffmpeg -version`。0.4.0 装好的 tela 只缺这一项，设置页只补下载 FFmpeg。`RIFT_FRAME_TELA_ENGINE` 开发模式下没装固定版本时用 PATH 里的 FFmpeg。
+- tela 是 [sfumato-ai/tela](https://github.com/sfumato-ai/tela) 的原生 CUDA 引擎，版本固定在 `src/rift_frame/data/components.json`。选中后在同一页安装，或随离线包导入。0.14.1 及更早版本装好的 tela 直接沿用。开发时可用环境变量 `RIFT_FRAME_TELA_ENGINE=<解压目录>` 指向已有构建。
+- **显卡**：tela 支持 RTX 20 系及更新的显卡，Studio 通过 NVIDIA 驱动识别第一块显卡。**RTX 20 系为 Beta**（含 TITAN RTX、Quadro RTX、T4 和 CMP 40HX／50HX），尚未在真机上测试：官方发布包没有这一系的代码，Studio 会多装一个用同版源码编译的 tela 库，配合官方包里的 CUDA 库使用，官方包不改动。生成失败时请改用 ComfyUI，并反馈任务目录里的 `tela.log`。GTX 16 系和更早的显卡没有所需的计算单元，A100 也不受支持，设置页会直接说明。
+- tela 读首尾帧和姿势图时按名字调用 `ffprobe` 和 `ffmpeg`，它的发布包不带这两个程序。Studio 固定一份 LGPL 版 FFmpeg，和 tela 一起安装；渲染子进程启动前把它的 `bin/` 放到 PATH 最前，就绪检查时先运行一次 `ffprobe -version` 和 `ffmpeg -version`。`RIFT_FRAME_TELA_ENGINE` 开发模式下没装固定版本时用 PATH 里的 FFmpeg。
 - Windows 上数据目录、项目目录和模型目录可以含中文：Studio 加载 `tela.dll` 前把进程的 C 运行库切到 UTF-8。tela 拼 ffprobe 命令行时默认用系统代码页（简体中文 Windows 是 GBK），读回时却按 UTF-8，不切换的话中文路径会变成乱码，报 `ffprobe failed (status 1)`。
 - tela 每次在独立子进程里渲染，结束即释放显存，再交给 ToonOut。**显存上限** 和 **内存上限** 收在 **内存与显存上限** 里，默认都是自动、速度优先：显存自动时，空闲显存不足约 4.3 GB 时按空闲量减 640 MB 定上限（tela 自己的自动档要求至少 4 GB 空闲才启动），否则由 tela 按空闲显存选择最快的方案，6 GB 显卡也能生成；内存自动时 tela 按本机内存尽量多放常驻权重，大内存机器上约占 18 GB；物理内存不到 20 GB 的电脑（例如 16 GB）自动按 8 GB 档，否则 tela 留给读图的内存不够。生成时可用内存仍然不够，任务会说明可用和总内存，并建议关闭占内存的程序或把内存上限改为 8 GB。手动可选显存 3–24 GB、内存 16 GB 或 8 GB（约占 13 GB / 5.5 GB）。上限只决定多少 DiT 块常驻显存或内存、其余流式读取，不改变生成结果。**加速采样** 打开 tela 的稀疏注意力，默认关闭：开启后效果接近，但和不开启时不再逐帧相同。
 - ToonOut 显存不够放下整个模型时，改为骨干网络和解码器轮流占用显存，遮罩逐像素相同，每帧约慢一倍；ToonOut 进程开启 PyTorch 的 expandable segments 以减少碎片。
@@ -181,7 +188,6 @@ Studio 启动时向 `https://slassgear.com/downloads/h3-character-studio/latest.
 - **不重复扣费**：每个任务只发送一次。没收到服务商确认的任务标为结果未知，不会自动重发；重启后只查询原任务。取消只是停止等待，服务商可能仍会完成并计费。
 - **key**：明文保存在 Studio 数据目录的 `api-keys.json`（Linux 上仅本人可读），不写进项目、任务记录和日志。
 
-制作离线包：在有完整权重和运行包的机器上执行 `python desktop/package.py offline-bundle --runtime-manifest <运行包清单> --models-root <模型目录> --output <空目录>`（分发时目录名用 `rift-frame-offline`），加 `--tela-archive <tela 压缩包> --ffmpeg-archive <FFmpeg 压缩包>` 可同时带上 tela 和它需要的 FFmpeg（两者都须与锁定的版本一致），再加 `--tela-rtx20-archive <文件>` 带上 RTX 20 系所需的 tela 库；不带时，RTX 20 系用户导入时需要联网下载它。三项可任意组合。同一磁盘上用硬链接，不重复占用空间，并会生成 `SHA256SUMS.txt`。许可文件会自动写入根目录并计入 `SHA256SUMS.txt`。离线包超过 GitHub Release 的单文件上限，由 SlassGear 通过官方网盘分发；自己制作的只能在本单位内部使用，不能转给他人，见 [LICENSE](../LICENSE)。
 - 任务和失败记录保存在工程。暂停派发不终止当前任务。已知原生任务可查询，未确认的提交不会自动再跑。取消或失败的任务可点 **按原设置重试**，用提交时冻结的参数和参考图重跑，结果是新版本；之后换过参考图的任务会注明，并多一个 **用当前参考图重新生成**（等待中的任务是 **用当前参考图重新排队**），它使用动作的当前设置；要用新配方，请在卡片上重新生成或加工。已结束的任务可以逐条 **移除记录**，或用 **清除已结束** 一次清掉，文件、生成的片段和版本都保留，进行中的任务不会被清除。**删除…** 和 **删除全部失败稿件** 则连文件一起永久删除，后者也包括已从列表清除的失败任务；删除已完成的任务会同时删除它生成的原片或版本。生成中途 ComfyUI 崩溃、Studio 被关闭或电脑睡眠后，H3 任务会显示 **结果未知**：先点 **查找原任务**；原 ComfyUI 已不在时（报 “Cannot find the original ComfyUI instance”）点 **作废** 不再等它，之后可按原设置重试，或直接 **移除记录**。作废不会停止仍在原 ComfyUI 里运行的任务。顶部的失败数只算还没重试、也没清除的失败。CUDA 内存不足时减少 H3 画布、帧数或步数，并在 GPU 空闲时重试。
 
 ## 命令行工具
@@ -206,13 +212,15 @@ Studio 启动时向 `https://slassgear.com/downloads/h3-character-studio/latest.
 
 ## 构建与验收
 
-开发需要 Python 3.12、Node 24、uv 0.9.28。首次在项目目录运行 `make bootstrap`（即 `make install` 加 `npm --prefix desktop ci`）准备依赖。之后运行 `make dev`，构建前端并从源码启动桌面客户端。Python 验证用 `make test`，桌面验证用 `npm --prefix desktop test`。Linux 上它自动在 Xvfb 中运行并强制 Electron 用 X11，Wayland 会话下也不会弹出窗口（需要 `xvfb-run`）。
+开发需要 Python 3.12、Node 24、uv 0.9.28。首次在项目目录运行 `make bootstrap`准备依赖和 kakunouko 程序（放在 `desktop/kit/`）。之后运行 `make dev`，构建前端并从源码启动桌面客户端。Python 验证用 `make test`，桌面验证用 `npm --prefix desktop test`。Linux 上它自动在 Xvfb 中运行并强制 Electron 用 X11，Wayland 会话下也不会弹出窗口（需要 `xvfb-run`）。
 
-开发版优先使用在设置中选择的位置。没手动选择时，会检查启动参数 `RIFT_FRAME_DEV_RUNTIME`、当前 Studio 用户数据 `workshop/runtimes/` 中的兼容运行包、`workshop/dev-runtime.json`，以及项目根目录下的 `.runtime/`。只访问这些固定位置，不搜索整块磁盘，也不会自动下载。设置会显示找到的位置和来源。
+开发版优先使用在设置中选择的位置。没手动选择时，会检查启动参数 `RIFT_FRAME_DEV_RUNTIME`、已安装的固定版本运行包、`workshop/dev-runtime.json`，以及项目根目录下的 `.runtime/`。只访问这些固定位置，不搜索整块磁盘，也不会自动下载。设置会显示找到的位置和来源。
 
-没有找到时，在 **设置 → H3 生成 → 高级设置** 选择已解包的运行包目录（含 `python/` 和 `sources/`）、由 `prepare-runtime` 准备的环境目录，或本地运行配置 JSON。自定义 JSON 的 `python`、`comfy`、`birefnet` 分别指向带 GPU 依赖的解释器、ComfyUI 源目录和 BiRefNet 源目录，可用绝对路径或相对该配置的路径。Studio 自己的开发 `.venv` 不等于 H3 运行环境。选择后无需重启，点「改用自动发现」可清除手动位置。
+没有找到时，在 **设置 → H3 生成 → 开发用的本地运行环境** 选择已解包的运行包目录（含 `python/` 和 `sources/`）、由 `prepare-runtime` 准备的环境目录，或本地运行配置 JSON。自定义 JSON 的 `python`、`comfy`、`birefnet` 分别指向带 GPU 依赖的解释器、ComfyUI 源目录和 BiRefNet 源目录，可用绝对路径或相对该配置的路径。Studio 自己的开发 `.venv` 不等于 H3 运行环境。选择后无需重启，点「改用自动发现」可清除手动位置。安装包没有这一项，只用固定版本的运行包。
 
-在目标平台先执行 `python desktop/package.py runtime --output desktop/release --cache BUILD_CACHE`，再执行 `python desktop/package.py desktop --output desktop/resources --cache BUILD_CACHE --runtime-manifest MANIFEST` 和 `npm --prefix desktop run pack`。`MANIFEST` 指前一步生成的平台 JSON，安装包内固定其 SHA-256。加 `--matting-tool DIR`（抠图工坊 `pnpm build:studio` 的 `output/studio`）会内置一份抠图工坊，首次离线也能打开；`offline-bundle` 同样接受这个参数，把工坊放进离线包的 `matting/`。`--cadence-tool DIR` 同样内置像素动画节拍台（beat-cel 的 `output/studio`，离线包里放在 `cadence/`），开发时用 `RIFT_FRAME_CADENCE_TOOL`。开发时可用 `RIFT_FRAME_MATTING_TOOL=DIR npm --prefix desktop start` 试用本地构建的工坊。运行包构建复用检查过的依赖锁和固定 ComfyUI/BiRefNet 源码。Windows CI 的运行包验证使用 CPU 启动并检查真实节点，不是 CUDA 推理。
+在目标平台执行 `python desktop/package.py desktop --output desktop/resources --cache BUILD_CACHE` 和 `npm --prefix desktop run pack`。加 `--matting-tool DIR`（抠图工坊 `pnpm build:studio` 的 `output/studio`）会内置一份抠图工坊，首次离线也能打开；`--cadence-tool DIR` 同样内置像素动画节拍台（beat-cel 的 `output/studio`），开发时用 `RIFT_FRAME_CADENCE_TOOL`。开发时可用 `RIFT_FRAME_MATTING_TOOL=DIR npm --prefix desktop start` 试用本地构建的工坊。
+
+GPU 运行包独立于应用发版，见[发布](releasing.md#更新-gpu-运行包)。构建它用 `python desktop/package.py runtime --version <号> --output DIR --cache BUILD_CACHE`，复用检查过的依赖锁和固定的 ComfyUI/BiRefNet 源码；`python desktop/verify_runtime.py DIR/<包>.json` 照应用的方式安装并在 CPU 上启动，检查真实节点，不是 CUDA 推理。
 
 Windows 安装与离线加工、Linux 真实生成都通过后才发布。Windows 本机 NVIDIA 完成模型导入、H3 推理和 ToonOut 导出（见下文 Windows 真机跟进）之前，不宣称 Windows GPU 已验证。发布前核对各平台 Release `SHA256SUMS` 及真实样品。发布步骤见[发布](releasing.md)。大肥鱼的 [制作与质检记录](../examples/authoring/whale-girl/README.md) 说明了母版来源、动作选择和逐帧验证。输出报告不代表视觉批准，不覆盖其他工程的正式美术资源。
 

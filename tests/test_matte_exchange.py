@@ -7,6 +7,7 @@ import zipfile
 import numpy as np
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame.studio import pixels, project
 from rift_frame.studio.messages import Notice
 from rift_frame.studio.worker import Studio

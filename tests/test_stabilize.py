@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame.studio import pixels, stabilize
 from rift_frame.studio.aw import direct, sample
 

@@ -1,7 +1,7 @@
 """One H3 render with libtela in its own process, so its CUDA memory is gone before ToonOut starts.
 
     python -m rift_frame.studio.tela_worker request.json   # render
-    python -m rift_frame.studio.tela_worker --probe ROOT   # load the library and check its ABI
+    python -m rift_frame.studio.tela_worker --probe ROOT [TOOLS [LIBRARY]]   # load the library and check its ABI
     python -m rift_frame.studio.tela_worker --gpu          # name the GPU tela would use
 
 Progress goes to stdout as JSON lines. Frames are sealed like the ComfyUI raw node: lossless PNGs and a
@@ -48,7 +48,7 @@ def render(request_path):
         emit(stage="vram", free_mib=free, budget=budget or "auto")
         if budget:
             options.append(f"vram-budget={budget}")
-    engine = tela.Engine(request["engine_root"], options, progress=progress)
+    engine = tela.Engine(request["engine_root"], options, progress=progress, library=request.get("library"))
     try:
         loaded = time.monotonic()
         frames, timing = engine.render(request["prompt"], int(request["seed"]), request["width"], request["height"],
@@ -73,9 +73,9 @@ def render(request_path):
     emit(stage="sealed", frames=len(records))
 
 
-def probe(root, tools=None):
+def probe(root, tools=None, library=None):
     tela.use_tools(tools)
-    lib = tela.load(root)
+    lib = tela.load(root, library)
     emit(stage="probe", abi=lib.tela_abi_version())
 
 
@@ -85,7 +85,7 @@ def main(argv=None):
         if argv[:1] == ["--gpu"]:
             emit(stage="gpu", gpu=tela.first_gpu())
         elif argv[:1] == ["--probe"]:
-            probe(argv[1], argv[2] if len(argv) > 2 else None)
+            probe(*argv[1:4])
         else:
             render(argv[0])
     except Exception as error:  # the parent shows this line to the user

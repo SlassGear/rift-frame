@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {DownloadIcon, XIcon} from 'lucide-react';
+import {UpdateSection as KitUpdateSection, type Updates} from '@slassgear/libkakunouko-react';
 import {Alert, AlertDescription, AlertTitle} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Checkbox} from '@/components/ui/checkbox';
@@ -10,7 +11,8 @@ import type {UpdateInfo} from './types';
 // The worker reuses an answer younger than this, so reopening the app does not ask the website each time.
 const STARTUP_MAX_AGE = 6 * 3600;
 
-export function useUpdateCheck(enabled:boolean) {
+/** Without `enabled` nothing asks at startup; undefined while that is not known yet. */
+export function useUpdateCheck(enabled:boolean|undefined) {
   const [info,setInfo]=useState<UpdateInfo>();
   const [checking,setChecking]=useState(false);
   const running=useRef(false);
@@ -27,7 +29,9 @@ export function useUpdateCheck(enabled:boolean) {
   },[]);
   // Only at startup: turning the option on later does not trigger a request by itself.
   const startup=useRef(enabled);
-  useEffect(()=>{if(startup.current)void check(STARTUP_MAX_AGE);},[check]);
+  startup.current??=enabled;
+  const known=enabled!==undefined;
+  useEffect(()=>{if(known&&startup.current)void check(STARTUP_MAX_AGE);},[check,known]);
   return {info,checking,check};
 }
 
@@ -52,6 +56,24 @@ export function UpdateBanner({info,skipped,onSkip}:{info?:UpdateInfo;skipped:str
   </Alert>;
 }
 
+/** The preference shared by both ways to update, and the page of kakunouko when the app can replace itself. */
+export function AppUpdateSection({updates,preferences,setPreferences,release}:{updates:Updates;preferences:Preferences;
+  setPreferences:(change:Partial<Preferences>)=>void;release?:string}) {
+  const {t,locale}=useI18n();
+  return <section className="preferences-section" data-testid="app-updates">
+    <KitUpdateSection updates={updates} version={release??'—'} locale={locale}/>
+    <StartupCheck preferences={preferences} setPreferences={setPreferences} note={t('update.appPrivacy')}/>
+  </section>;
+}
+
+function StartupCheck({preferences,setPreferences,note}:{preferences:Preferences;
+  setPreferences:(change:Partial<Preferences>)=>void;note:string}) {
+  const {t}=useI18n();
+  return <Label className="toggle"><Checkbox data-testid="update-on-start" checked={preferences.updateCheck}
+    onCheckedChange={value=>setPreferences({updateCheck:value===true})}/>
+    <span>{t('update.onStart')}<small>{note}</small></span></Label>;
+}
+
 export function UpdateSection({preferences,setPreferences,release,info,checking,check}:{preferences:Preferences;
   setPreferences:(change:Partial<Preferences>)=>void;release?:string;info?:UpdateInfo;checking:boolean;check:()=>void}) {
   const {t,locale}=useI18n();
@@ -59,9 +81,7 @@ export function UpdateSection({preferences,setPreferences,release,info,checking,
   return <section className="preferences-section" aria-labelledby="update-heading">
     <h3 id="update-heading">{t('update.title')}</h3>
     <p>{t('update.current',{version:release??info?.current??'—'})}</p>
-    <Label className="toggle"><Checkbox data-testid="update-on-start" checked={preferences.updateCheck}
-      onCheckedChange={value=>setPreferences({updateCheck:value===true})}/>
-      <span>{t('update.onStart')}<small>{t('update.privacy')}</small></span></Label>
+    <StartupCheck preferences={preferences} setPreferences={setPreferences} note={t('update.privacy')}/>
     {info&&!checking&&<p role="status" data-testid="update-result">
       {info.error?t(info.error)
         :info.newer?t('update.available',{version:info.latest??''}):t('update.latest',{time:checked??''})}</p>}

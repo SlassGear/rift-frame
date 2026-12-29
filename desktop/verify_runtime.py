@@ -1,38 +1,61 @@
-"""Import the actual packaged runtime on the host, and boot ComfyUI without weights."""
+"""Install a runtime pack on the host the way the app does, and boot ComfyUI without weights.
+
+    python desktop/verify_runtime.py                 the published pack that this version pins
+    python desktop/verify_runtime.py <pack>.json     a new pack: what `package.py runtime` wrote beside its parts
+"""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-from rift_frame import core, generation
-from rift_frame.studio import install, runtime
 
-
-def run(manifest):
-    with tempfile.TemporaryDirectory(prefix="H3 runtime 匯入 ") as temporary:
+def run(new):
+    with tempfile.TemporaryDirectory(prefix="H3 runtime 匯入 ", ignore_cleanup_errors=True) as temporary:
         home = Path(temporary)
-        pack = install.RuntimePack(home, core.digest(manifest))
-        assert pack.install(manifest, print)["ready"]
+        # Nothing that another SG tool installed on this computer may stand in for the pack.
+        os.environ.update(HOME=str(home), USERPROFILE=str(home), SLASSGEAR_HOME=str(home / "slassgear"))
+        from rift_frame import generation, setup
+        from rift_frame.studio import components, install, runtime
+        if new:
+            row, lock = json.loads(new.read_text(encoding="utf-8")), setup.components()
+            lock["components"] = [row if (old["id"], old["platform"]) == (row["id"], row["platform"]) else old
+                                  for old in lock["components"]]
+            setup.COMPONENTS = home / "components.json"
+            setup.COMPONENTS.write_text(json.dumps(lock), encoding="utf-8")
+        found = components.Components(home / "app")
         implementation = Path(runtime.__file__).resolve().parents[2]
-        service = runtime.Runtime(home, implementation, install.Models(home), pack)
         try:
-            layout = service.layout()
-            version = subprocess.check_output([layout.python, "-I", "-B", "-c",
-                "import torch, torchvision, pymatting; assert torch.version.cuda.startswith('13.'); print(torch.__version__)"], text=True).strip()
-            tests = Path(__file__).resolve().parents[1] / "tests"
-            subprocess.run([layout.python, "-B", "-m", "unittest", "discover", "-s", str(tests),
-                            "-p", "test_edge_finish.py", "-q"], check=True, env=runtime.env_for(home, implementation))
-            state = service.ensure(cpu=True)
-            nodes = generation.request(state["url"], "/object_info")
-            assert {"MiniMaxH3ImageToVideo", "RiftFrameRawFrames", "RiftFrameReference"} <= nodes.keys()
-            queue = generation.request(state["url"], "/queue")
-            assert not (queue["queue_running"] or queue["queue_pending"])
-            print(json.dumps({"scope": "CPU-only runtime import, edge finishing and launch, no model downloads or GPU inference",
+            if new:
+                found.kit.import_bundle(new.parent)
+            else:
+                found.kit.install(components.RUNTIME)
+            pack = components.RuntimePack(found)
+            assert pack.ready()
+            service = runtime.Runtime(home / "app", implementation, components.Models(found), pack)
+            try:
+                layout = service.layout()
+                version = subprocess.check_output([layout.python, "-I", "-B", "-c",
+                    "import torch, torchvision, pymatting; assert torch.version.cuda.startswith('13.'); print(torch.__version__)"], text=True).strip()
+                tests = Path(__file__).resolve().parents[1] / "tests"
+                subprocess.run([layout.python, "-B", "-m", "unittest", "discover", "-s", str(tests),
+                                "-p", "test_edge_finish.py", "-q"], check=True, env=runtime.env_for(home / "app", implementation))
+                state = service.ensure(cpu=True)
+                nodes = generation.request(state["url"], "/object_info")
+                assert {"MiniMaxH3ImageToVideo", "RiftFrameRawFrames", "RiftFrameReference"} <= nodes.keys()
+                queue = generation.request(state["url"], "/queue")
+                assert not (queue["queue_running"] or queue["queue_pending"])
+            finally:
+                service.close()
+            # Other tools use the same folder, so running it must leave it as it was.
+            state = found.kit.status(components.RUNTIME)["components"][0]
+            assert state["state"] == "ready", state
+            print(json.dumps({"scope": "CPU-only runtime install, edge finishing and launch, no model downloads or GPU inference",
                               "platform": install.platform_id(), "torch": version, "node_count": len(nodes)}))
         finally:
-            service.close()
+            found.close()
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve(strict=True))
+    run(Path(sys.argv[1]).resolve(strict=True) if sys.argv[1:] else None)

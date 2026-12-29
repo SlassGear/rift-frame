@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import unittest
 
+import support  # noqa: F401
 from rift_frame.studio import references, workspace_ops as ops
 
 REPO = Path(__file__).resolve().parents[1]

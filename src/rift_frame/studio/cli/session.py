@@ -63,9 +63,11 @@ class Session:
         self.saved = result if isinstance(result, dict) and "recent" in result and "h3_options" in result else None
         return result
 
-    def setup(self, method, **params):
-        """A download or import; its progress goes to stderr and Ctrl+C keeps the downloaded parts."""
-        return self.call(method, watch=lambda state: state["setup_progress"], cancel="setup.cancel", **params)
+    def kit(self, method, **params):
+        """One call to kakunouko, which keeps weights, the GPU runtime, tela and FFmpeg."""
+        result = self.worker.kit(method, params)
+        self.saved = None
+        return result
 
     def library(self, method, **params):
         return self.call(method, watch=lambda state: (state["library"] or {}).get("progress"), cancel="library.cancel", **params)

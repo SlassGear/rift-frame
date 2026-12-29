@@ -77,9 +77,13 @@ class RuntimeLocations:
         except (OSError, ValueError, RuntimeError) as error:
             return Location(path, source, detail=str(error)[:650])
 
+    def installed(self):
+        root = self.pack.root
+        return root and Location(root, "installed", Layout.packed(root))
+
     def locate(self):
         if not self.allows_local:
-            return Location(self.pack.root, "installed", Layout.packed(self.pack.root)) if self.pack.ready() else None
+            return self.installed()
         if self.preference.exists():
             try:
                 path = Path(read_json(self.preference)["path"]).expanduser().absolute()
@@ -92,8 +96,8 @@ class RuntimeLocations:
             if location.layout:
                 return location
             failed = location
-        if self.pack.ready(development=True):
-            return Location(self.pack.root, "installed", Layout.packed(self.pack.root))
+        if location := self.installed():
+            return location
         local = self.checkout / ".runtime"
         config = self.pack.home / "dev-runtime.json"
         candidates = [config] if config.is_file() else []

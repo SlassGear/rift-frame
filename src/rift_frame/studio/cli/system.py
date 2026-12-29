@@ -1,13 +1,18 @@
-"""library, setup, engine, native, matting, status and update commands."""
+"""library, setup, engine, native, matting, kakunouko, status and update commands."""
+import argparse
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 
-from .. import h3_api, install, resources, status
+from libkakunouko import KitError
+
+from ... import setup
+from .. import components, h3_api, install, resources, status
 from ..client import report
 from ..messages import Notice
-from .base import command, group, path, switch
+from .base import command, group, listed, path, switch
 from .projects import brief
 
 KEY_VARIABLE = "RIFT_FRAME_API_KEY"
@@ -139,11 +144,21 @@ def remove_case(args, session):
 
 # ---------------------------------------------------------------- setup
 
+FEATURES = tuple(row["id"] for row in setup.components()["features"])
+
+
+def show_sources(session):
+    mirrors = session.kit("mirrors.get")
+    return {"models": mirrors.get("models") or None, "runtime": mirrors.get("packs") or None}
+
+
 def setup_state(session):
+    components = {feature: session.kit("status", feature=feature) for feature in FEATURES}
     state = session.state
     return {"ready": (state["h3"] or {}).get("phase") == "ready" if state["h3"] else None, "h3": state["h3"],
             "engine": state["engine"]["engine"], "runtime": state["pack"], "models": state["models"],
-            "optional_models": session.call("models.groups"), "sources": session.state["sources"], "matting": session.state["matting"]}
+            "optional_models": state["model_groups"], "components": components, "folders": session.kit("locations.get"),
+            "sources": show_sources(session), "matting": state["matting"]}
 
 
 def show_setup(args, session):
@@ -160,27 +175,31 @@ def check_setup(args, session):
 
 
 def online(args, session):
-    return {"installed": session.setup("h3.prepare")}
+    engine = session.state["engine"]
+    features = ["runtime", "h3"] + ([engine["tela"]["feature"]] if engine["engine"] == "tela" and not engine["tela"]["issue"] else [])
+    for feature in features:
+        session.kit("install", feature=feature)
+    return {"installed": features}
 
 
 def sources(args, session):
     if args.default:
-        session.call("setup.sources", models=None, runtime=None)
+        session.kit("mirrors.set", models="", packs="")
     elif args.models or args.runtime:
-        current = session.state["sources"]
-        session.call("setup.sources", models=args.models or current["models"], runtime=args.runtime or current["runtime"])
-    return session.state["sources"]
+        current = show_sources(session)
+        session.kit("mirrors.set", models=args.models or current["models"] or "", packs=args.runtime or current["runtime"] or "")
+    return show_sources(session)
 
 
 def models(args, session):
     if bool(args.folder) == args.download:
         raise ValueError("Give --folder DIR with existing weights, or --download")
     if args.folder:
-        session.call("models.select", path=args.folder)
+        session.kit("locations.set", kind="models", path=args.folder, keep=True)
     else:
         need_yes(args, "This downloads about 50 GB of model weights")
-        session.setup("models.download")
-    return session.state["models"]
+        session.kit("install", feature="h3")
+    return dict(session.state["models"], folders=[row["path"] for row in session.kit("locations.get")["models"]])
 
 
 def need_yes(args, what):
@@ -192,17 +211,15 @@ def optional_models(args, session):
     if bool(args.download) == bool(args.model):
         raise ValueError("Give --download GROUP, or --model ID with --file or --default-folder")
     if args.download:
-        group = session.call("models.groups").get(args.download)
-        if not group:
-            raise Notice("cli.notFound", f"No optional model group is called {args.download}",
-                         {"choices": sorted(session.call("models.groups"))})
+        if args.download not in setup.REFERENCE_GROUPS:
+            raise Notice("cli.notFound", f"No optional model group is called {args.download}", {"choices": sorted(setup.REFERENCE_GROUPS)})
         need_yes(args, f"This downloads the {args.download} models")
-        session.setup("models.optionalDownload", group=args.download)
+        session.kit("install", feature=args.download)
     elif bool(args.file) == args.default_folder:
         raise ValueError("Give either --file or --default-folder")
     else:
-        session.call("models.optionalChoose", model=args.model, path=args.file)
-    return session.call("models.groups")
+        session.kit("model.choose", component=args.model, path=args.file or "")
+    return session.state["model_groups"]
 
 
 def runtime(args, session):
@@ -216,17 +233,29 @@ def runtime(args, session):
 
 
 def pack(args, session):
-    session.setup("pack.install", **({"path": args.manifest} if args.manifest else {}))
+    session.kit("install", feature="runtime")
     return session.state["pack"]
 
 
 def bundle(args, session):
-    found = session.call("bundle.inspect", path=args.file)
+    if args.create:
+        return session.kit("bundle.create", folder=args.file, features=args.features or [])
+    found = session.kit("bundle.inspect", path=args.file)
     if not args.install:
         return found
-    result = session.setup("bundle.install", path=found["path"], mode="reference" if args.in_place else "copy",
-                           expected_target=found["target_root"])
-    return {"installed": result}
+    result = session.kit("bundle.import", path=args.file, reference=args.in_place, model_folder=found["model_folder"])
+    return {"installed": True, **result}
+
+
+def kakunouko(args):
+    """Hand the rest of the line to the program that keeps models and packs, for this app's components."""
+    try:
+        program = str(components.kit_program())
+    except KitError as error:
+        raise Notice(error.key, str(error), error.values) from error
+    code = subprocess.call([program, "--lock", str(setup.COMPONENTS), *args.arguments])
+    if code:
+        raise SystemExit(code)
 
 
 # ---------------------------------------------------------------- engine
@@ -246,7 +275,10 @@ def set_engine(args, session):
 
 
 def install_tela(args, session):
-    session.setup("tela.install")
+    tela = session.state["engine"]["tela"]
+    if tela["issue"]:
+        raise Notice(tela["issue"]["key"], f"tela does not support {tela['gpu']}", tela["issue"]["values"])
+    session.kit("install", feature=tela["feature"])
     return session.state["engine"]["tela"]
 
 
@@ -267,7 +299,8 @@ def api_key(args, session):
 
 
 def api_tools(args, session):
-    return session.setup("api.tools")
+    session.kit("install", feature="video-tools")
+    return session.state["engine"]["api"]
 
 
 # ---------------------------------------------------------------- native ComfyUI, matting workshop
@@ -358,8 +391,8 @@ def add_commands(sub):
     q.add_argument("--models", metavar="URL", help="Use only this address for model weights (default: ModelScope, then hf-mirror, then Hugging Face)")
     q.add_argument("--runtime", metavar="URL", help="Use only this address for the GPU runtime (default: a GitHub mirror, then GitHub)")
     q.add_argument("--default", action="store_true", help="Go back to the automatic sources")
-    q = command(g, "models", models, "Use weights already on this computer, or download them", "setup models --folder /data/h3", project=False)
-    q.add_argument("--folder", type=path, help="Folder with the weights")
+    q = command(g, "models", models, "Set the folder for weights, or download the missing ones", "setup models --folder /data/h3", project=False)
+    q.add_argument("--folder", type=path, help="Folder with weights, or for new ones; the folders used so far are still read. All SG tools share this setting")
     q.add_argument("--download", action="store_true", help="Download the missing weights")
     q.add_argument("--yes", action="store_true", help="Confirm --download, about 50 GB")
     q = command(g, "optional-models", optional_models, "Get the extra models reference motions need",
@@ -367,17 +400,19 @@ def add_commands(sub):
     q.add_argument("--download", metavar="GROUP", help="Group from `setup show`")
     q.add_argument("--model", metavar="ID", help="One model of a group")
     q.add_argument("--file", type=path, help="Use this file for --model")
-    q.add_argument("--default-folder", action="store_true", help="Look for --model in the weights folder again")
+    q.add_argument("--default-folder", action="store_true", help="Look for --model in the weights folders again")
     q.add_argument("--yes", action="store_true", help="Confirm --download")
     q = command(g, "runtime", runtime, "Choose a local GPU runtime; not available in the packaged desktop version",
                 "setup runtime --path ./h3-runtime", project=False)
     q.add_argument("--path", type=path, help="Runtime folder or its configuration JSON")
     q.add_argument("--auto", action="store_true", help="Forget the chosen one and look for it again")
-    q = command(g, "pack", pack, "Install the released GPU runtime", "setup pack", project=False)
-    q.add_argument("--manifest", type=path, help="Manifest JSON of an already downloaded runtime")
-    q = command(g, "bundle", bundle, "Inspect an offline bundle, or install it", "setup bundle /mnt/usb/bundle.json --install", project=False)
-    q.add_argument("file", type=path, help="Bundle JSON")
-    q.add_argument("--install", action="store_true", help="Install it")
+    command(g, "pack", pack, "Install the released GPU runtime", "setup pack", project=False)
+    q = command(g, "bundle", bundle, "Inspect an offline bundle, install it, or make one", "setup bundle /mnt/usb/rift-frame-offline --install", project=False)
+    q.add_argument("file", type=path, help="Bundle folder, or the JSON file in it")
+    what = q.add_mutually_exclusive_group()
+    what.add_argument("--install", action="store_true", help="Install it")
+    what.add_argument("--create", action="store_true", help="Make a bundle in this folder; what this computer lacks is downloaded into it")
+    q.add_argument("--features", type=listed(FEATURES), help=f"With --create: only these of {', '.join(FEATURES)} (default: all)")
     q.add_argument("--in-place", action="store_true", help="Use the weights where they are instead of copying them")
 
     g = group(sub, "engine", "Choose what generates clips: ComfyUI, tela or a hosted H3 service", "engine show")
@@ -408,6 +443,11 @@ def add_commands(sub):
     command(g, "path", matting_path, "Show the folder and version of the workshop's web page", "matting path", project=False)
     command(g, "update", update_matting, "Update the workshop", "matting update", project=False)
 
+    q = command(sub, "kakunouko", kakunouko, "Repair, move, check and clean models and packs, for all SG tools",
+                "kakunouko locations move models /data/models", worker=False, home=False, project=False,
+                description="The program that keeps weights, the GPU runtime, tela and FFmpeg. What follows is passed on as it is; "
+                "nothing after it lists its commands.")
+    q.add_argument("arguments", nargs=argparse.REMAINDER, metavar="...", help="Command for kakunouko")
     q = command(sub, "status", show_status, "Say who uses the data folder and what is waiting; works while others run",
                 "status", worker=False)
     command(sub, "update", update, "Check for a newer Rift Frame", "update", project=False)

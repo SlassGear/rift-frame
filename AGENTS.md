@@ -2,7 +2,7 @@
 
 在仓库根目录执行。需要 Python 3.12 和 Node.js。
 
-- `make bootstrap` 安装 Python 和桌面端依赖。
+- `make bootstrap` 安装 Python 和桌面端依赖，并取回 kakunouko 程序；Python 测试也需要它，单独取用 `python desktop/package.py kit`。
 - `make dev` 构建并启动桌面端。
 - `make test` 跑 Python 测试。已有虚拟环境时可用 `make test PYTHON=.venv/bin/python`。
 - `npm --prefix desktop test` 跑 Electron 测试，Linux 需 Xvfb。

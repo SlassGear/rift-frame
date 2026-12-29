@@ -56,7 +56,6 @@ WORKER = {
     "h3.previewPrompt": CliCommand("action prompt", {"action": "motion", "direction": "direction",
                                                      "global_prompt": "=the saved character description"}),
     "h3.check": CliCommand("setup check"),
-    "h3.prepare": CliCommand("setup online"),
     "source.import": CliCommand("source import", {"paths": "frames", "direction": "direction", "mode": "mode", "label": "name",
                                                   "fps": "fps", "durations": "durations", "workflow": "workflow"}),
     "source.matte_export": CliCommand("source matte-export", {"source": "clip", "folder": "folder"}),
@@ -83,23 +82,15 @@ WORKER = {
                                "renders": "=project delete", "preview": "=what is printed without --yes"}),
     "native.open": CliCommand("native open", {"job": "task"}),
     "native.resume": CliCommand("native open"),
-    "models.select": CliCommand("setup models", {"path": "folder"}),
-    "models.download": CliCommand("setup models"),
-    "models.groups": CliCommand("setup show"),
-    "models.optionalDownload": CliCommand("setup optional-models", {"group": "download"}),
-    "models.optionalChoose": CliCommand("setup optional-models", {"model": "model", "path": "file"}),
     "runtime.select": CliCommand("setup runtime", {"path": "path"}),
     "runtime.auto": CliCommand("setup runtime"),
-    "pack.install": CliCommand("setup pack", {"path": "manifest"}),
-    "bundle.inspect": CliCommand("setup bundle", {"path": "file"}),
-    "bundle.install": CliCommand("setup bundle", {"path": "file", "mode": "in_place", "expected_target": "=from the inspection"}),
-    "setup.sources": CliCommand("setup sources", {"models": "models", "runtime": "runtime"}),
-    "setup.cancel": CliCommand(("setup online", "setup models", "setup pack", "setup bundle")),  # Ctrl+C
+    "kit.call": CliCommand(("setup show", "setup online", "setup models", "setup optional-models", "setup pack", "setup bundle",
+                            "setup sources", "engine install-tela", "engine api-tools", "kakunouko"),
+                           {"method": "=see KIT", "params": "=see KIT"}),
+    "kit.cancel": CliCommand(("setup online", "setup models", "setup pack", "setup bundle"), {"id": "=Ctrl+C"}),
     "engine.select": CliCommand("engine set", {"engine": "engine", "vram_budget": "vram", "ram_budget": "ram", "spark": "spark",
                                                "api_provider": "provider", "api_publish": "publish_pictures"}),
-    "tela.install": CliCommand("engine install-tela"),
     "api.key": CliCommand("engine api-key", {"provider": "provider", "key": "=stdin or the environment, never an argument"}),
-    "api.tools": CliCommand("engine api-tools"),
     "matting.path": CliCommand("matting path"),
     "matting.update": CliCommand("matting update", {"quiet": "=a command always reports", "max_age": "=always asks again"}),
     "update.check": CliCommand("update", {"max_age": "=always asks again"}),
@@ -147,6 +138,27 @@ WORKER = {
     "h3.enqueue": GuiOnly(UNUSED + "; `generate` replaces it", ("*",)),
 }
 
+# What the page for models and components asks of kakunouko (KIT_OPS in desktop/main.cjs).
+KIT = {
+    "status": "setup show",
+    "install": "setup online",
+    "repair": "kakunouko",
+    "model.choose": "setup optional-models",
+    "locations.get": "setup show",
+    "locations.check": "kakunouko",
+    "locations.set": "setup models",
+    "locations.move": "kakunouko",
+    "mirrors.get": "setup sources",
+    "mirrors.set": "setup sources",
+    "bundle.inspect": "setup bundle",
+    "bundle.import": "setup bundle",
+    "bundle.create": "setup bundle",
+    "usage": "kakunouko",
+    "clean": "kakunouko",
+    "checkup": "kakunouko",
+    "diagnostics": "kakunouko",
+}
+
 DESKTOP = {
     "studio:read": GuiOnly("Carries the worker requests above"),
     "studio:matting": GuiOnly("Opens the matting workshop, which needs a person at the brush. `source matte-export` and "
@@ -162,6 +174,10 @@ DESKTOP = {
     "studio:invalid-raw": GuiOnly("Remembers half-typed values for that question"),
     "studio:preferences": GuiOnly("Theme, language and preview background of the window"),
     "studio:cli": GuiOnly("Installs or removes the command itself"),
+    "studio:kit": GuiOnly("Carries the calls to kakunouko in KIT"),
+    "studio:kit-cancel": GuiOnly("Stops one of them; Ctrl+C does the same for a command"),
+    "studio:update": GuiOnly("Replaces the installed app and restarts it. `update` tells whether there is a newer version"),
+    "studio:save-as": GuiOnly("File dialogs; commands take paths"),
     "studio:choose": GuiOnly("File dialogs; commands take paths"),
 }
 
