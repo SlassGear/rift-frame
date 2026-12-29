@@ -325,7 +325,7 @@
   "h3Setup.invalidRuntime": "This H3 runtime is unavailable. See the details or choose another location.",
   "h3Setup.resourcesFound": "The required files are now present. Check again to start H3.",
   "h3Setup.modelsMissing": "Missing model files ({count}).",
-  "h3Setup.modelUnreadable": "Model {model} is not a usable file path. Check the path and permissions.",
+  "h3Setup.modelUnreadable": "The disk that holds model {model} is not connected. Connect it, or choose another folder in Settings.",
   "h3Setup.configurationBusy": "Wait for H3 to start or the current task to finish. If you are in ComfyUI, return to Studio first.",
   "h3Setup.startFailed": "H3 did not start. Check the diagnostics, runtime and NVIDIA driver.",
   "h3Setup.serviceStopped": "The H3 service stopped. Check it again.",
@@ -1309,7 +1309,5 @@
   "h3Setup.changing": "Models or the runtime are being changed. H3 is checked again afterwards.",
   "h3Setup.componentsFailed": "Models and the runtime could not be checked.",
   "update.appPrivacy": "Reads the signed version record, at most every 6 hours. Nothing about you or your projects is sent. Nothing is downloaded or installed until you click.",
-  "setup.chosenFiles": "Model files used from another place",
-  "setup.chosenFileGone": "This file is gone. Connect its disk, or stop using it to download the model.",
-  "setup.forgetFile": "Stop using this file"
+  "setup.diskAway": "The disk that holds these files is not connected. Connect it, or choose another folder below. Nothing is downloaded again meanwhile."
 }

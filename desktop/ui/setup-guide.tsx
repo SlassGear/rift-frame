@@ -56,27 +56,8 @@ export function SetupGuide({state,run,notice,warn}:{state:State;run:Invoke;notic
         <LocalRuntime state={state} run={run} busy={phase==='preparing'||!state.models.selectable}/>
       </details>}
     </section>
-    <ChosenFiles state={state}/>
     <Components state={state} warn={warn}/>
   </>;
-}
-
-/** Weights used from another place. One that is gone blocks the download of its model until the choice is dropped. */
-function ChosenFiles({state}:{state:State}) {
-  const {t}=useI18n();
-  const {env,now}=useEnvironmentState(state);
-  const files=[{feature:'h3',files:state.models.files},...Object.entries(state.model_groups).map(([feature,group])=>({feature,files:group.files}))]
-    .flatMap(({feature,files})=>files.filter(file=>file.chosen).map(file=>({...file,feature})));
-  if(!files.length)return null;
-  return <section className="setup-group chosen-files" aria-labelledby="chosen-files-title">
-    <h4 id="chosen-files-title">{t('setup.chosenFiles')}</h4>
-    {files.map(file=><div key={file.id} className="runtime-path">
-      <span>{file.id}</span>
-      {file.path?<code title={file.path}>{file.path}</code>:<p role="alert" className="notice">{t('setup.chosenFileGone')}</p>}
-      <Button size="sm" variant="outline" disabled={!env||!!now?.task||!state.models.selectable} aria-label={`${t('setup.forgetFile')}: ${file.id}`}
-        onClick={()=>void env?.chooseModel(file.id,'',file.feature)}>{t('setup.forgetFile')}</Button>
-    </div>)}
-  </section>;
 }
 
 function SetupFeedback({feedback}:{feedback:SetupNotice}) {
@@ -117,19 +98,26 @@ function SetupEntry({state,phase,onRetry}:{state:State;phase:ReturnType<typeof h
     </>}
   </div>;
   const tela=state.engine?.engine==='tela'&&!state.engine.tela.ready?telaFeature(state):null;
-  const features=[...(tela?[tela]:[]),...(missingRuntime?['runtime']:[]),...(missingModels?['h3']:[])];
+  const needed=[...(tela?[tela]:[]),...(missingRuntime?['runtime']:[]),...(missingModels?['h3']:[])];
+  // Files on a disk that is not connected are not downloaded again.
+  const away=needed.filter(id=>now?.features[id]?.some(row=>row.state==='offline')
+    ||id==='h3'&&state.models.files.some(file=>file.status==='unreadable'));
+  const features=needed.filter(id=>!away.includes(id));
+  const awayFolders=now?[...now.locations.models,...now.locations.components].filter(place=>!place.connected).map(place=>place.path):[];
   const rows=new Map(features.flatMap(id=>now?.features[id]??[]).map(row=>[row.id,row]));
   const download=[...rows.values()].reduce((sum,row)=>sum+row.download_bytes,0);
   return <>
-    {phase==='blocked'&&<p className="setup-missing">{t(missingRuntime&&missingModels?'setup.needBoth':
+    {away.length>0&&<div className="notice setup-away" role="alert"><p>{t('setup.diskAway')}</p>
+      {awayFolders.map(folder=><code key={folder}>{folder}</code>)}</div>}
+    {phase==='blocked'&&!away.length&&<p className="setup-missing">{t(missingRuntime&&missingModels?'setup.needBoth':
       missingRuntime?'h3Setup.runtimeMissing':'h3Setup.modelsMissing',{count:state.models.files.filter(file=>file.status!=='found').length})}</p>}
-    <div className="setup-online">
+    {features.length>0&&<div className="setup-online">
       <Button disabled={!env||!!now?.task} onClick={()=>env&&void installAll(env,features)}>
         <DownloadIcon aria-hidden/>{t('setup.onlineAction')}</Button>
       {download>0&&<small>{t('setup.downloadEstimate',{size:bytes(download)})}</small>}
-    </div>
-    <p className="setup-offline">{t('setup.offlineHint')}
-      <Button size="sm" variant="link" onClick={()=>void getBundle()}>{t('setup.getBundle')}<ExternalLinkIcon aria-hidden/></Button></p>
+    </div>}
+    {features.length>0&&<p className="setup-offline">{t('setup.offlineHint')}
+      <Button size="sm" variant="link" onClick={()=>void getBundle()}>{t('setup.getBundle')}<ExternalLinkIcon aria-hidden/></Button></p>}
     {helpError&&<p role="alert" className="notice">{t('setup.openDownloadsFailed')}</p>}
   </>;
 }

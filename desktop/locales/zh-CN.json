@@ -325,7 +325,7 @@
   "h3Setup.invalidRuntime": "这个 H3 运行环境不可用，请查看详情或选择其他位置。",
   "h3Setup.resourcesFound": "已找到所需文件。重新检查即可启动 H3。",
   "h3Setup.modelsMissing": "缺少 {count} 份模型权重。",
-  "h3Setup.modelUnreadable": "找不到有效的模型文件 {model}，请检查路径和权限。",
+  "h3Setup.modelUnreadable": "模型 {model} 所在的磁盘没有连接。请重新连接，或在设置中另选文件夹。",
   "h3Setup.configurationBusy": "请等 H3 启动或当前任务完成。如果正在使用 ComfyUI，请先返回 Studio。",
   "h3Setup.startFailed": "H3 未能启动，请查看诊断信息并检查运行环境与 NVIDIA 驱动。",
   "h3Setup.serviceStopped": "H3 服务已停止，请重新检查。",
@@ -1309,7 +1309,5 @@
   "h3Setup.changing": "正在更改模型或运行环境，完成后会重新检查 H3。",
   "h3Setup.componentsFailed": "无法检查模型和运行环境。",
   "update.appPrivacy": "读取带签名的版本信息，最多每 6 小时一次，不发送任何个人或项目信息。你点击之后才会下载和安装。",
-  "setup.chosenFiles": "在其他位置选用的模型文件",
-  "setup.chosenFileGone": "找不到这个文件。请连接它所在的磁盘；不再使用它之后可以重新下载模型。",
-  "setup.forgetFile": "不再使用此文件"
+  "setup.diskAway": "这些文件所在的磁盘没有连接。请重新连接，或在下面另选文件夹；在此之前不会重新下载。"
 }

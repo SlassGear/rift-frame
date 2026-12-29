@@ -120,7 +120,7 @@ class EarlierVersionTests(ComponentsCase):
         self.assertEqual((summary["ready"], summary["problem"]), (True, None))
         self.assertEqual({Path(row["path"]).parents[1] for row in summary["files"]}, {weights})
         self.assertEqual(components.RuntimePack(found).root, runtime)
-        self.assertEqual(self.model_folders(found), [self.shared_models])
+        self.assertEqual(self.model_folders(found), [self.shared_models, weights])
 
     def test_a_folder_on_a_disk_that_is_away_is_not_made_on_another_disk(self):
         mount = self.root / "mounted"
@@ -192,8 +192,7 @@ class EarlierVersionTests(ComponentsCase):
         place.parent.mkdir(parents=True)
         place.write_bytes(f"weights of {row['id']}".encode())
         found = self.connect()
-        files = {file["id"]: file for file in components.Models(found).inspect()["files"]}
-        self.assertEqual((files[row["id"]]["path"], files[row["id"]]["chosen"]), (str(place), True))
+        self.assertEqual(self.file(found, row)["path"], str(place))
         found.close()
         place.unlink()
         place.parent.rmdir()
@@ -203,20 +202,74 @@ class EarlierVersionTests(ComponentsCase):
         found.kit.install("h3")
         self.assertTrue(components.Models(found).inspect()["ready"])
 
-    def test_a_chosen_file_that_is_gone_can_be_forgotten(self):
+    def test_a_chosen_file_is_waited_for_only_while_its_disk_is_away(self):
         row = setup.models()[0]
-        file = self.root / "another disk" / "weights.safetensors"
-        file.parent.mkdir()
-        file.write_bytes(f"weights of {row['id']}".encode())
-        found = self.connect()
+        file = self.placed(self.root / "another disk", row, "weights.safetensors")
+        app = self.studio()
+        found = app.components
+        self.serve(found.kit)
         found.kit.choose_model(row["id"], file)
+        away = file.parent.rename(self.root / "away")
+        self.assertEqual(self.file(found, row)["status"], "unreadable")
+        with self.assertRaises(KitError) as caught:
+            app.kit_call("install", {"feature": "h3"})
+        self.assertEqual((caught.exception.key, self.asked), ("location.offline", []))
+        away.rename(file.parent)
         file.unlink()
-        shown = {entry["id"]: entry for entry in components.Models(found).inspect()["files"]}
-        self.assertEqual((shown[row["id"]]["status"], shown[row["id"]]["chosen"]), ("unreadable", True))
-        self.assertFalse(any(entry["chosen"] for ident, entry in shown.items() if ident != row["id"]))
-        found.kit.choose_model(row["id"])
-        shown = {entry["id"]: entry for entry in components.Models(found).inspect()["files"]}
-        self.assertEqual((shown[row["id"]]["status"], shown[row["id"]]["chosen"]), ("missing", False))
+        self.assertEqual(self.file(found, row)["status"], "missing")
+        app.kit_call("install", {"feature": "h3"})
+        self.assertTrue(components.Models(found).inspect()["ready"])
+
+    def test_the_app_starts_and_downloads_nothing_while_the_disk_of_the_models_is_away(self):
+        disk = self.root / "disk"
+        self.weights(disk / "models")
+        found = self.connect()
+        found.kit.set_location("models", disk / "models", keep=False)
+        found.close()
+        away = disk.rename(self.root / "away")
+        app = self.studio()
+        self.serve(app.components.kit)
+        summary = app.models.inspect()
+        self.assertEqual((summary["problem"], {file["status"] for file in summary["files"]}), (None, {"unreadable"}))
+        self.assertEqual(app.model_issue(summary)["key"], "h3Setup.modelUnreadable")
+        self.assertEqual(app.components.missing_bytes("h3"), 0)
+        with self.assertRaises(KitError) as caught:
+            app.kit_call("install", {"feature": "h3"})
+        self.assertEqual(caught.exception.key, "location.offline")
+        with self.assertRaises(Notice) as caught:
+            setup.download_models(disk / "models")
+        self.assertEqual(caught.exception.key, "location.offline")
+        self.assertEqual((self.asked, disk.exists()), ([], False))
+        away.rename(disk)
+        self.assertTrue(app.models.inspect()["ready"])
+
+    def test_an_old_folder_is_read_while_the_disk_of_the_first_one_is_away(self):
+        disk, old = self.root / "disk", self.root / "previously chosen"
+        found = self.connect(self.root / "another app")
+        found.kit.set_location("models", disk / "models")
+        found.close()
+        disk.rename(self.root / "away")
+        self.weights(old)
+        self.chosen_before(old)
+        found = self.connect()
+        self.assertTrue(components.Models(found).inspect()["ready"])
+        self.assertEqual(self.model_folders(found)[::len(self.model_folders(found)) - 1], [disk / "models", old])
+
+    def test_weights_on_a_disk_that_cannot_hold_all_of_them_are_used_one_by_one(self):
+        old = self.root / "previously chosen"
+        self.weights(old)
+        self.chosen_before(old)
+        call = components.Connection.call
+
+        def refused(kit, method, **options):
+            if method == "locations.set":
+                raise KitError("location.fileTooLarge")
+            return call(kit, method, **options)
+
+        with mock.patch.object(components.Connection, "call", refused):
+            found = self.connect()
+            self.assertTrue(components.Models(found).inspect()["ready"])
+        self.assertNotIn(old, self.model_folders(found))
 
     def earlier_parts(self):
         folder = self.home / f"downloads/h3-runtime-v0.14.1-{install.platform_id()}-cu130"
@@ -297,31 +350,58 @@ class EarlierVersionTests(ComponentsCase):
         self.addCleanup(end)
         return end
 
-    def test_a_start_does_not_wait_until_another_tool_has_downloaded(self):
+    def another_tool_moves(self):
+        """Another tool that moves the models and waits for a third one to end, which the result does."""
+        self.weights(self.shared_models)
+        third, other = self.connect(self.root / "third app"), self.connect(self.root / "another app")
+        waiting = threading.Event()
+        third.kit.locations()
+
+        def progress(step):
+            if step["stage"] == "waiting":
+                waiting.set()
+
+        move = threading.Thread(target=lambda: other.kit.move_location("models", self.root / "moved", progress, own=True))
+        move.start()
+        self.assertTrue(waiting.wait(30))
+
+        def end():
+            third.close()
+            move.join(30)
+            other.close()
+
+        self.addCleanup(end)
+        return end
+
+    def test_a_folder_is_taken_over_while_another_tool_downloads(self):
         old = self.root / "previously chosen"
         self.weights(old)
         self.chosen_before(old)
         end = self.another_tool_downloads()
-        found = self.connect()
-        with mock.patch.object(earlier, "WAIT", 0.5, create=True), mock.patch("sys.stderr"):
-            start = threading.Thread(target=lambda: found.kit)
-            start.start()
-            start.join(15)
-            waiting = start.is_alive()
-            end()
-            start.join(30)
-        self.assertFalse(waiting)
-        self.assertNotIn(old, self.model_folders(found))
-        found.close()
         self.assertEqual(self.model_folders(self.connect())[0], old)
+        end()
+
+    def test_a_start_does_not_wait_until_another_tool_has_moved_its_files(self):
+        old = self.root / "previously chosen"
+        self.weights(old, "reference-motion")
+        self.chosen_before(old)
+        end = self.another_tool_moves()
+        found = self.connect()
+        with mock.patch.object(earlier, "WAIT", 0.5), mock.patch("sys.stderr"):
+            before = time.monotonic()
+            self.assertNotIn(old, self.model_folders(found))
+            self.assertLess(time.monotonic() - before, 10)
+        found.close()
+        end()
+        self.assertEqual(self.model_folders(self.connect()), [self.root / "moved", old])
 
     def test_closing_does_not_wait_for_a_start(self):
         old = self.root / "previously chosen"
-        self.weights(old)
+        self.weights(old, "reference-motion")
         self.chosen_before(old)
-        end = self.another_tool_downloads()
+        end = self.another_tool_moves()
         found = self.connect()
-        with mock.patch.object(earlier, "WAIT", 60, create=True), mock.patch("sys.stderr"):
+        with mock.patch.object(earlier, "WAIT", 60), mock.patch("sys.stderr"):
             start = threading.Thread(target=lambda: found.kit)
             start.start()
             while not found._opening.locked():
@@ -331,34 +411,10 @@ class EarlierVersionTests(ComponentsCase):
             close.start()
             close.join(10)
             waiting = close.is_alive()
-            end()
             close.join(30)
             start.join(30)
+        end()
         self.assertFalse(waiting)
-
-    def test_the_first_folder_is_put_back_when_only_half_of_the_change_was_made(self):
-        other, old = self.root / "chosen elsewhere", self.root / "previously chosen"
-        found = self.connect(self.root / "another app")
-        found.kit.set_location("models", other)
-        found.close()
-        self.weights(old)
-        self.chosen_before(old)
-        change, calls = earlier.Earlier.set_first, []
-
-        def half(self, folder):
-            calls.append(folder)
-            if len(calls) == 2:
-                raise InterruptedError("Stopped")
-            change(self, folder)
-
-        with mock.patch.object(earlier.Earlier, "set_first", half), mock.patch("sys.stderr"):
-            found = self.connect()
-            self.assertEqual(self.model_folders(found), [old, other])
-            found.close()
-        found = self.connect()
-        self.assertEqual(self.model_folders(found), [other, old])
-        found.close()
-        self.assertEqual(self.model_folders(self.connect()), [other, old])
 
     def test_what_the_user_chose_later_is_not_forgotten_with_its_disk_away(self):
         row = setup.models()[0]
@@ -420,15 +476,14 @@ class EarlierVersionTests(ComponentsCase):
         other = self.connect(self.root / "another app")
         other.kit.choose_model(row["id"], own)
         other.close()
-        away = own.parent.rename(self.root / "away")
+        own.parent.rename(self.root / "away")
         self.weights(weights)
         self.chosen_before(weights)
         weights.chmod(0o555)
         self.addCleanup(weights.chmod, 0o755)
         found = self.connect()
-        self.assertEqual(self.file(found, row)["status"], "unreadable")
-        away.rename(own.parent)
-        self.assertEqual(self.file(found, row)["path"], str(own))
+        self.assertEqual(self.file(found, row)["path"], str(weights / row["path"]))  # Used until the disk is back.
+        self.assertTrue(found.rows("h3")[row["id"]]["chosen"])
         self.assertTrue(components.Models(found).inspect()["ready"])
 
     def test_an_old_folder_that_comes_back_late_is_left_when_nothing_is_missing(self):
@@ -466,7 +521,7 @@ class EarlierVersionTests(ComponentsCase):
         row = setup.models()[0]
         self.placed(self.shared_models / "custom" / row["sha256"], row)
         app = self.studio()
-        self.assertTrue(self.file(app.components, row)["chosen"])
+        self.assertTrue(app.components.rows("h3")[row["id"]]["chosen"])
         own = self.placed(self.root / "own disk", row, "own.safetensors")
         with mock.patch.object(earlier.core, "write_json", side_effect=OSError("full")), mock.patch("sys.stderr"):
             app.kit_call("model.choose", {"component": row["id"], "path": str(own)})
@@ -502,7 +557,7 @@ class EarlierVersionTests(ComponentsCase):
         old = self.root / "previously chosen"
         old.mkdir()
         self.chosen_before(old)
-        with mock.patch.object(earlier, "EMPTY_MAY_BE_AWAY", False, create=True):
+        with mock.patch.object(earlier, "EMPTY_MAY_BE_AWAY", False):
             self.assertEqual(self.model_folders(self.connect())[0], old)
 
     def test_a_bundle_is_made_with_its_licenses_or_not_at_all(self):

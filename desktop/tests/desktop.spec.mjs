@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron } from '@playwright/test';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -1952,31 +1952,54 @@ test('an offline bundle is reviewed first, and files of another version or with 
   }
 });
 
-test('a chosen model file that is gone can be dropped, so that the model can be downloaded',async({},testInfo)=>{
-  const root=await mkdtemp(path.join(tmpdir(),'rift-frame-chosen-file-'));
-  const profile=path.join(root,'profile'), file=path.join(root,'elsewhere.safetensors');
+test('files on a disk that is away are named and not offered for download, and a chosen file can be forgotten',async({},testInfo)=>{
+  const root=await mkdtemp(path.join(tmpdir(),'rift-frame-disk-away-'));
+  const profile=path.join(root,'profile'), disk=path.join(root,'disk'), models=path.join(disk,'models');
+  const chosenDisk=path.join(root,'other disk'), file=path.join(chosenDisk,'elsewhere.safetensors');
   const lock=JSON.parse(await readFile(path.join(repo,'src/rift_frame/data/components.json'),'utf8'));
-  const small=lock.components.filter(row=>row.kind==='model').sort((a,b)=>a.files[0].size-b.files[0].size)[0];
+  const optional=new Set(lock.features.find(row=>row.id==='reference-motion').components);
+  const small=lock.components.filter(row=>optional.has(row.id)).sort((a,b)=>a.files[0].size-b.files[0].size)[0];
+  await Promise.all([placeWeights(models),mkdir(chosenDisk)]);
   await writeFile(file,'');
   await truncate(file,small.files[0].size);
   let app;
-  try {
-    await preset(profile);
+  const kit=(page,method,params)=>page.evaluate(([method,params])=>window.studio.kit(9999,method,params,()=>{}),[method,params]);
+  const open=async()=>{
     app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:''});
     const page=await app.firstWindow();
     await page.getByRole('button',{name:'ComfyUI · Needs setup',exact:true}).click();
-    const settings=page.getByRole('dialog',{name:'Settings'});
-    const chosen=settings.getByRole('region',{name:'Model files used from another place',exact:true});
-    await expect(chosen).toHaveCount(0);
-    expect(await page.evaluate(([component,path])=>window.studio.kit(9999,'model.choose',{component,path},()=>{}),[small.id,file])).toMatchObject({result:{}});
-    await expect(chosen.getByTitle(file,{exact:true})).toBeVisible();
-    await rm(file);
-    await expect(chosen.getByRole('alert')).toContainText('This file is gone.');
-    await chosen.scrollIntoViewIfNeeded();
-    await page.screenshot({path:testInfo.outputPath('chosen-file.png'),animations:'disabled'});
-    await chosen.getByRole('button',{name:/^Stop using this file/}).click();
-    await expect(chosen).toHaveCount(0);
+    return {page,settings:page.getByRole('dialog',{name:'Settings'})};
+  };
+  try {
+    await preset(profile);
+    let {page,settings}=await open();
+    expect(await kit(page,'locations.set',{kind:'models',path:models,keep:false})).toMatchObject({result:{}});
+    expect(await kit(page,'model.choose',{component:small.id,path:file})).toMatchObject({result:{}});
+    await expect.poll(async()=>(await state(page)).models.ready).toBe(true);
+    await cleanupDesktop(app);
+    app=undefined;
+    await Promise.all([rename(disk,path.join(root,'away')),rename(chosenDisk,path.join(root,'other away'))]);
+
+    ({page,settings}=await open());
+    const guide=settings.locator('.setup-guide');
+    await expect(guide.getByRole('alert')).toContainText('The disk that holds these files is not connected.');
+    await expect(guide.getByRole('alert')).toContainText(models);
+    // The runtime is still to download; the models are not.
+    const runtime=lock.components.filter(row=>row.id==='comfy-runtime-cu130'&&row.platform===(process.platform==='win32'?'windows-x64':'linux-x64'))[0];
+    await expect(guide.locator('.setup-online small')).toContainText((runtime.files.reduce((sum,row)=>sum+row.size,0)/2**30).toFixed(1));
+    const environment=page.getByTestId('environment');
+    expect(await kit(page,'install',{feature:'h3'})).toMatchObject({problem:{key:'location.offline'}});
+    expect(existsSync(disk)).toBe(false);
+    await page.screenshot({path:testInfo.outputPath('disk-away.png'),animations:'disabled'});
+
+    const forget=environment.getByRole('button',{name:'Forget the file I chose',exact:true});
+    await environment.locator('details').evaluateAll(rows=>rows.forEach(row=>{row.open=true;}));
+    await expect(forget).toHaveCount(1);
+    await rename(path.join(root,'away'),disk);
+    await forget.click();
+    await expect(forget).toHaveCount(0);
     expect((await state(page)).model_groups['reference-motion'].files.find(row=>row.id===small.id).status).toBe('missing');
+    await expect.poll(async()=>(await state(page)).models.ready).toBe(true);
   } finally {
     await cleanupDesktop(app);
     await rm(root,{recursive:true,force:true,maxRetries:3});

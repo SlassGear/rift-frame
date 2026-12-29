@@ -86,9 +86,7 @@ export type MotionRecord = {id:string; reference_motion:string; frames:number; c
   /** The body parts the clip can drive (feet or neck out of view rule some out); absent on older extractions. */
   scopes?:MotionScope[]};
 export type ModelGroupName = 'reference-motion'|'reference-video';
-export type ModelFile = {id:string; path:string|null; status:'found'|'missing'|'unreadable'; size:number; subdir:string;
-  /** A file outside its place in the model folders, or one that is gone. */
-  chosen:boolean};
+export type ModelFile = {id:string; path:string|null; status:'found'|'missing'|'unreadable'; size:number; subdir:string};
 export type ModelGroup = {ready:boolean; files:ModelFile[]};
 export type PixelSettings = {
   start?:string; stop?:string; crop?:string; pivot?:string; durations?:string; regions?:string;

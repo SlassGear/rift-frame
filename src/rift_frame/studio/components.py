@@ -126,24 +126,6 @@ class Components:
             earlier.import_parts(self.home, kit, self.pinned[RUNTIME_PACK], progress, cancelled)
         kit.install(feature, progress, cancelled)
 
-    def chosen(self, rows):
-        """The weights that are files the user or a tool chose, not those in their place below a model folder. When such
-        a file is gone while all folders are there, kakunouko waits for its disk."""
-        places = self.kit.locations()["models"]
-        connected, folders = all(place["connected"] for place in places), [Path(place["path"]) for place in places]
-        found = set()
-        for row in rows.values():
-            if row["kind"] != "model":
-                continue
-            if row["state"] == "offline":
-                other = connected
-            else:
-                name = self.pinned[row["id"]]["path"]
-                other = bool(row.get("path")) and Path(row["path"]) not in [folder / name for folder in folders]
-            if other:
-                found.add(row["id"])
-        return found
-
     def close(self):
         """Ends running downloads; they go on next time."""
         self._closed = True  # Before the lock: a start that waits for another tool holds it, and stops waiting.
@@ -184,15 +166,13 @@ class Models:
         """The weights of one feature; when kakunouko does not answer all are missing and the problem says why."""
         try:
             rows, problem = self.components.rows(feature), None
-            chosen = self.components.chosen(rows)
         except KitError as error:
-            rows, chosen, problem = {}, set(), problem_of(error)
+            rows, problem = {}, problem_of(error)
         files = []
         for ident in self.components.features[feature]:
             pinned, row = self.components.pinned[ident], rows.get(ident, {})
             files.append(dict(id=ident, path=row.get("path"), status=self.STATUS.get(row.get("state"), "missing"),
-                              size=pinned["files"][0]["size"], subdir=pinned["path"].partition("/")[0],
-                              chosen=ident in chosen))
+                              size=pinned["files"][0]["size"], subdir=pinned["path"].partition("/")[0]))
         return files, problem
 
     def inspect(self):

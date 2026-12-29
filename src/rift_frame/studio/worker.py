@@ -775,8 +775,6 @@ class Studio:
                 if method in KIT_CLOSES and self.runtime.running():
                     self.runtime.close()  # Its programs and weights are open files.
                 result = call()
-                if method in ("locations.set", "locations.move"):
-                    self.components.memory.user_chose_folders()
         else:
             result = call()
             if method in ("install", "bundle.import"):

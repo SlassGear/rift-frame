@@ -11,7 +11,7 @@
 1. 确认 `main` 是最新的，要发布的 PR 都已合并。从 `git log <上个标签>..origin/main` 整理发布内容。
 2. 改过 `src/`、`desktop/` 或锁文件，先在 `main` 上跑过 Python 测试和桌面 e2e。1024×768 也要跑，见[项目笔记](agent-project-notes.md)。
 3. 改过 tela 引擎或 H3 流程，先在 NVIDIA 显卡上从应用里完整生成一段，包括 ToonOut。
-4. 核对 `desktop/kit.lock.json`、`desktop/package.json` 和 `pyproject.toml` 里的 kakunouko：v0.1.0 移动文件夹的功能有问题，必须先换成修好它的版本才能发版。之后每次发版也先看它有没有未带上的修复，三处一起换。
+4. 看 kakunouko 有没有未带上的修复。要换版本时，`desktop/kit.lock.json`、`desktop/package.json`、`desktop/package-lock.json`、`pyproject.toml`、`desktop/locks/cpu.in` 和 `cpu.txt` 一起换。
 5. 在 worktree 里从 `origin/main` 建分支 `release/desktop-studio-v<主>.<次>`，执行 `python desktop/release.py bump <版本>`，提交为 `chore(release): <版本>`。
 
 ## 2. 构建
