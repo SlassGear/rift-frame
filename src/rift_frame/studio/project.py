@@ -17,7 +17,7 @@ from .. import core, reference, workflow
 from .install import read_json
 from .messages import Notice
 from .aw.chroma import DEFAULT_MAX_EDGE_FIT_ERROR
-from . import pixels, references, takes
+from . import keyframes, pixels, references, takes
 from .pixels import DEFAULT_SIZES, SIZES, freeze_options, read_png, relative, validate_sizes
 
 EXPORT_FORMATS = ("frames", "atlas", "webp")
@@ -400,7 +400,7 @@ class Project:
                 row[key] = spec[key]
         if row["kind"] == "h3" and "master" in spec:
             row["references"] = [*((spec.get(key) or {}).get("sha256") for key in ("generation_reference", "identity_reference")),
-                                 spec.get("reference_fit") == "canvas"]
+                                 spec.get("reference_fit") == "canvas", [r["sha256"] for r in keyframes.rows(spec)]]
         if row["kind"] == "pixels" and "source" in spec:
             row["source"] = spec["source"].get("id")
             options = spec.get("options", {})
@@ -476,6 +476,7 @@ class Project:
             for node in self.get("action_nodes") or []:
                 used.update((node.get("view_id"), node.get("common", {}).get("identity_id")))
                 used.update(row.get("view_id") for row in (node.get("overrides") or {}).values())
+                used.update(keyframes.images(node))
         used.discard(None)
         used.discard("")
         return used

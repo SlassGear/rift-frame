@@ -16,12 +16,17 @@ import {explain, imageTitle, translate, useI18n, type MessageKey, type Problem} 
 import {actionIssues} from './canvas-model';
 import {PromptDialog} from './prompt-editor';
 import {useImageImport} from './image-check';
+import {KeyframeStrip} from './keyframes';
 import {MotionSourceSection, sourceFrames} from './reference-motion';
 import {withMotionSource, directionImage} from './action-model';
 import {asset, directions, type ActionNode, type Direction, type DirectionOverride, type Invoke, type MotionCommon,
   type MotionSubmission, type Project, type PromptLayer, type State} from './types';
 
 type EditNode=(edit:(node:ActionNode)=>ActionNode)=>void;
+
+/** Turn a single-view motion; its own start picture shows the old direction and gives way to the project's one, if any. */
+const facing=(node:ActionNode,project:Project,direction:Direction):ActionNode=>
+  ({...node,directions:[direction],view_id:project.masters[direction]?'':node.view_id});
 
 /** `onMotionRef` opens a reference motion's dialog, or imports a new clip without an id. */
 export function MotionEditor({node,onChange,onDuplicate,onRemove,onQueue,project,state,global,recipeIssue,busy,run,onH3Settings,
@@ -35,6 +40,7 @@ export function MotionEditor({node,onChange,onDuplicate,onRemove,onQueue,project
   const [batchChoice,setBatch]=useState<boolean>();
   const [editing,setEditing]=useState(false);
   const [prompting,setPrompting]=useState(false);
+  const [framing,setFraming]=useState(false);
   const {common}=node;
   const directional=isDirectionalMotion(common.action);
   const {chosen,focused,batch,directions:launchDirections}=motionLaunch(node,project,direction,batchChoice);
@@ -44,6 +50,7 @@ export function MotionEditor({node,onChange,onDuplicate,onRemove,onQueue,project
   const launch=(process:boolean)=>onQueue({id:node.id,directions:launchDirections,process});
   // Each block names its cause and the one place that fixes it.
   const fixFor=(problem:Problem)=>problem.key==='board.needDirections'?{label:t('board.toReferences'),run:onReferences}
+    :problem.key.startsWith('keyframes.')||'field' in problem&&problem.field==='keyframes'?{label:t('keyframes.edit'),run:()=>setFraming(true)}
     :problem.key==='board.needPrompt'||problem.key==='prompt.legacyBlocked'?{label:t('prompt.edit'),run:()=>setPrompting(true)}
     :problem.key==='queue.nativeNotice'?{label:t('native.resume'),run:()=>void run('native.resume')}
     :problem===setupIssue||problem.key==='motionRef.modelsMissing'?{label:t('h3Setup.openSettings'),run:onH3Settings}
@@ -55,9 +62,10 @@ export function MotionEditor({node,onChange,onDuplicate,onRemove,onQueue,project
   const processBlock:Block|undefined=block??(recipeIssue?{reason:{key:'board.recipeBlocked',values:{problem:explain(t,recipeIssue)}},
     fix:{label:t('board.toFinishing'),run:onFinishing}}:undefined);
   const directionOption=(d:Direction)=><option key={d} value={d}>{d} · {t(`direction.${d}`)}
-    {!project.masters[d]?' · '+t('inputs.missing'):''}</option>;
-  const selectView=(d:Direction)=>onChange(current=>({...current,directions:[d],view_id:''}));
-  const oneView=directions.filter(d=>d===focused||project.masters[d]);
+    {!project.masters[d]&&!node.view_id?' · '+t('inputs.missing'):''}</option>;
+  const selectView=(d:Direction)=>onChange(current=>facing(current,project,d));
+  const anyView=!!node.view_id||!Object.keys(project.masters).length;
+  const oneView=directions.filter(d=>anyView||d===focused||project.masters[d]);
   const cap=sourceFrames(node,project,state.h3_options.frames);
   const frames=cap?Math.min(cap,common.frames):common.frames;
   return <div className="motion-editor">
@@ -78,6 +86,8 @@ export function MotionEditor({node,onChange,onDuplicate,onRemove,onQueue,project
       {oneView.map(directionOption)}
     </NativeSelect></Field>}
     <SentReferences node={node} project={project} direction={focused} onChange={onChange}/>
+    {!directional&&<KeyframeStrip node={node} project={project} direction={focused} global={global} onChange={onChange} run={run}
+      open={framing} onOpen={setFraming}/>}
     <div className="inline motion-launch">
       <Button size="sm" disabled={busy||!!block} title={blockTitle(t,block)} onClick={()=>launch(false)}>{t('board.generateOnly')}</Button>
       <Button size="sm" variant="outline" disabled={busy||!!processBlock} title={blockTitle(t,processBlock)} onClick={()=>launch(true)}>{t('board.generateProcess')}</Button>
@@ -191,7 +201,7 @@ function MotionSettings({node,focused,chosen,selectDirection,onChange,onDuplicat
       onChange={source=>onChange(row=>withMotionSource(row,source,
         sourceFrames({...row,motion_source:source},project,state.h3_options.frames)))}
       onOpenRef={onMotionRef} onSettings={onH3Settings}
-      onDirection={d=>onChange(row=>({...row,directions:[d],view_id:''}))}/>}
+      onDirection={d=>onChange(row=>facing(row,project,d))}/>}
     <section className="editor-section">
       <h3>{t('h3.advancedParameters')}</h3>
       <div className="motion-grid">
@@ -215,7 +225,7 @@ function MotionSettings({node,focused,chosen,selectDirection,onChange,onDuplicat
       </div>
       <div className="inline wrap">
         <Label className="toggle"><Checkbox checked={node.loop} onCheckedChange={value=>onChange(row=>({...row,loop:value===true}))}/>{t('pixel.loop')}</Label>
-        {toggle('anchor_end','h3.anchorEnd')}
+        {node.keyframes?.end?<small className="field-hint">{t('keyframes.endSet')}</small>:toggle('anchor_end','h3.anchorEnd')}
       </div>
       <details ref={openWhen(problems.some(p=>['sampler','scheduler','denoise','tile_size','overlap','temporal_size','temporal_overlap'].includes(p.field??'')))}>
         <summary>{t('motionCard.advanced')}</summary>

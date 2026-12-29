@@ -33,6 +33,10 @@ def recover(config, root, target):
     paths = verified(root, source["frames"])
     master = verified(root, [config["master"]])[0]
     palette = chroma.master_colors(read_png(master).convert("RGBA"))
+    for path in verified(root, config.get("keyframes", [])):
+        picture = read_png(path).convert("RGBA")
+        if picture.getchannel("A").getextrema()[0] < 128:  # an opaque picture's own background is not the character
+            palette = palette + chroma.master_colors(picture)
     guard = chroma.Guard(config["background"], palette,
                          max_edge_fit_error=config.get("max_edge_fit_error", chroma.DEFAULT_MAX_EDGE_FIT_ERROR))
     guard.inspect(read_png(paths[0]), 0)

@@ -17,7 +17,7 @@ import zipfile
 from libkakunouko import KitError
 
 from .. import core, generation, reference, setup, workflow
-from . import cadence, cadence_exchange, canvas, cli_parity, components, estimate, tela, edge_worker, h3_api, home_lock, install, intake, library, matte_exchange, motion, pixels, presets, project, reference_motion, references, runtime, shares, takes, updates, web_tools
+from . import cadence, cadence_exchange, canvas, cli_parity, compare, components, estimate, tela, edge_worker, h3_api, home_lock, install, intake, keyframes, library, matte_exchange, motion, pixels, presets, project, reference_motion, references, runtime, shares, takes, updates, web_tools
 from ..motion_ref import graphs as motion_graphs, preview, timeline
 from . import postprocess
 from .aw import chroma, dark_edges
@@ -26,7 +26,7 @@ from .process_tree import OwnedTree
 
 
 BACKGROUND_READS = {"state", "asset.path", "intake.asset", "matting.path", "cadence.path", "project.position", "pixels.edge_failure", "h3.details",
-                    "h3.previewPrompt", "queue.history", "library.refresh", "library.preview", "update.check", "cadence.scores"} | postprocess.BACKGROUND
+                    "h3.previewPrompt", "versions.compare", "queue.history", "library.refresh", "library.preview", "update.check", "cadence.scores"} | postprocess.BACKGROUND
 
 
 # Calls to kakunouko that change which weights or packs H3 uses, and those among them that need its files closed.
@@ -205,6 +205,7 @@ class Studio:
             tools = False
         return dict(tools_ready=tools, tools_size=self.tela.tools_size(),
                     providers=[dict(id=name, has_key=bool(self.api_keys.get(name)), anchor_end=service.anchor_end,
+                                    end_reference=service.end_reference,
                                     publishes_pictures=service.publishes_pictures, durations=service.durations)
                                for name, service in h3_api.PROVIDERS.items()])
 
@@ -625,7 +626,7 @@ class Studio:
 
     def check_image(self, path, role):
         """Describe a chosen PNG before import; previews live in the Studio home, never in a project."""
-        if role not in ("master", "identity", "reference", "motion-reference") or not isinstance(path, str):
+        if role not in ("master", "identity", "reference", "motion-reference", "keyframe") or not isinstance(path, str):
             raise ValueError("Choose an image role")
         image = pixels.read_png(path)
         report = intake.assess(image, role, self.canvas_square())
@@ -728,11 +729,14 @@ class Studio:
                     state["url"], local, native_id + "-identity.png")
             for row in job["spec"].get("poses", []):
                 frame = row["frame"]
-                pose = core.contained(attempt, runtime.frozen_pose_name(frame))
-                if core.digest(pose) != row["sha256"]:
-                    raise ValueError("Frozen H3 pose guide has changed")
+                pose = keyframes.sent_file(attempt, receipt, str(frame), runtime.frozen_pose_name(frame),
+                                           keyframes.framed_name(frame), row["sha256"])
                 graph[workflow.pose_loader(frame)]["inputs"]["image"] = generation.upload(
                     state["url"], pose, f"{native_id}-pose-{frame:03d}.png")
+            if end := job["spec"].get("end_reference"):
+                local = keyframes.sent_file(attempt, receipt, "end", *keyframes.END_FILES, end["sha256"])
+                loader = workflow.pose_loader(job["spec"]["settings"]["frames"] - 1)
+                graph[loader]["inputs"]["image"] = generation.upload(state["url"], local, native_id + "-end.png")
             graph["15"]["inputs"]["run_id"] = native_id
             info = generation.request(state["url"], "/object_info")
             target = attempt / native_id / "workflow.json"
@@ -1053,7 +1057,7 @@ class Studio:
                 p.set("branches", branches)
         elif method == "image.import":
             role = args.get("role")
-            if role == "motion-reference":
+            if role in ("motion-reference", "keyframe"):
                 image = self.import_checked(p, args, {"provider": "motion-reference"})
                 return {"image": image["id"]}
             image = self.import_checked(p, args, {"provider": "imported-png"})
@@ -1095,7 +1099,7 @@ class Studio:
                 raise ValueError("Choose an H3 motion task")
             attempt = p.owned("runs", task["id"])
             prompt = task["spec"].get("final_prompt")
-            direction_input = None
+            direction_input, sent = None, []
             receipt = attempt / "job.json"
             if receipt.is_file():
                 receipt = install.read_json(receipt)
@@ -1108,7 +1112,17 @@ class Studio:
                     if core.digest(path) != receipt["direction_input_sha256"]:
                         raise ValueError("The recorded H3 canvas has changed")
                     direction_input = {"path": pixels.relative(p.root, path), "sha256": receipt["direction_input_sha256"]}
-            return {"spec": task["spec"], "prompt": prompt, "detail": task["detail"], "direction_input": direction_input}
+                spec = task["spec"]
+                last = spec["settings"]["frames"] - 1
+                for row in keyframes.rows(spec):
+                    names = (("end", *keyframes.END_FILES) if row["frame"] == last else
+                             (str(row["frame"]), runtime.frozen_pose_name(row["frame"]), keyframes.framed_name(row["frame"])))
+                    path = keyframes.sent_file(attempt, receipt, *names, row["sha256"])
+                    sent.append({"frame": row["frame"], "path": pixels.relative(p.root, path)})
+            return {"spec": task["spec"], "prompt": prompt, "detail": task["detail"], "direction_input": direction_input,
+                    "keyframe_inputs": sent}
+        elif method == "versions.compare":
+            return compare.versions(p, args.get("kind"), args.get("ids"))
         elif method == "h3.recipe":
             if bool(args.get("job")) == bool(args.get("source")):
                 raise ValueError("Choose one H3 task or shared clip")
@@ -1315,11 +1329,15 @@ class Studio:
                                       settings={key: settings[key] for key in ("frames", "steps", "fps", "width", "height",
                                                 "sampler", "scheduler", "denoise") if key in settings},
                                       weights=[row["id"] for row in setup.models() if row["id"] != "toonout"])
+            if origin.get("keyframes"):
+                info["generation"]["keyframes"] = [{key: row[key] for key in ("frame", "sha256")} for row in origin["keyframes"]]
             info["generation"]["engine"] = dict(name=origin.get("engine", "comfyui"),
                                                 version=origin.get("engine_version"))
         elif recipe := origin.get("shared_recipe"):
             info["generation"] = dict(model="MiniMax H3", seed=recipe["seed"], prompt=recipe["final_prompt"],
                                       settings=recipe["settings"])
+            if chosen := keyframes.summary(recipe):
+                info["generation"]["keyframes"] = [{key: row[key] for key in ("frame", "sha256")} for row in chosen]
         if source["mode"] == "toonout":
             info["matting"] = dict(method="toonout", label="ToonOut (built-in)",
                                    max_edge_fit_error=render.get("options", {}).get("max_edge_fit_error"),
@@ -1342,6 +1360,10 @@ class Studio:
                   "max_edge_fit_error": max_edge_fit_error,
                   # Export-only changes do not invalidate a compatible foreground cache.
                   "core": install.read_json(workflow.DATA / "desktop-pixel-source.json")["matte_cache_revision"]}
+        # Colors only the middle and end pictures have belong to the character too.
+        extra = [{key: row[key] for key in ("path", "sha256")} for row in origin.get("keyframes", ())]
+        if extra:
+            recipe["keyframes"] = [row["sha256"] for row in extra]
         fingerprint = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()
         key = "recovery-masks-" + fingerprint
         try:
@@ -1360,7 +1382,7 @@ class Studio:
         conf = attempt / "foreground-request.json"
         core.write_json(conf, dict(root=str(p.root), target=str(target), source=source, master=master, model=model,
             birefnet=str(layout.birefnet), background=recipe["background"],
-            max_edge_fit_error=max_edge_fit_error))
+            max_edge_fit_error=max_edge_fit_error, **({"keyframes": extra} if extra else {})))
         if self.runtime.state() and runtime.identify(self.runtime.state()):
             status = generation.request(self.runtime.state()["url"], "/queue")
             if status.get("queue_running") or status.get("queue_pending"):

@@ -43,6 +43,7 @@ def action(session, row, clips=None):
              "loop": row["loop"], "settings": {k: v for k, v in common.items() if k != "action"},
              "use_identity": row["use_identity"], "view": row["view_id"] or None, "own_references": ops.own_references(row), "prompt": row["prompt_layer"],
              "overrides": row["overrides"], "motion_source": row.get("motion_source"),
+             "keyframes": row.get("keyframes"),
              "recipe": session.project["canvas_draft"].get("recipes", {}).get(row["id"], {})}
     shown.update(first_frame(session, row))
     if row.get("legacy_prompt"):

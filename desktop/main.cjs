@@ -21,7 +21,7 @@ const windowBackground = theme => theme === 'slassgear' ? '#14171d' : nativeThem
 
 const ops = new Set([
   'state', 'project.open', 'project.new', 'project.save', 'project.position',
-  'image.check', 'image.import', 'image.identity', 'image.master', 'image.clearMaster', 'image.fit', 'image.ownCharacter', 'h3.enqueueNodes', 'h3.recipe', 'h3.details', 'h3.previewPrompt', 'h3.check', 'source.import',
+  'image.check', 'image.import', 'image.identity', 'image.master', 'image.clearMaster', 'image.fit', 'image.ownCharacter', 'h3.enqueueNodes', 'h3.recipe', 'h3.details', 'h3.previewPrompt', 'versions.compare', 'h3.check', 'source.import',
   'pixels.enqueue', 'pixels.edge_failure', 'sprites.export', 'queue.pause', 'queue.cancel', 'queue.retry', 'queue.restart', 'queue.history', 'queue.archive', 'project.hide', 'take.delete',
   'native.open', 'native.resume', 'runtime.select', 'runtime.auto',
   'engine.select', 'api.key', 'source.matte_export', 'source.matte_import',

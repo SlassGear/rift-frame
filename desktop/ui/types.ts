@@ -63,14 +63,18 @@ export type PromptField = typeof promptFields[number]|'direction_detail';
 export type PromptLayer = Partial<Record<PromptField,string>>;
 export type PromptScope = 'global'|'action'|'direction';
 export type CompiledPrompt = {parts:Partial<Record<PromptField,{text:string;source:PromptScope|'default'}>>;
-  prompt?:string;background?:string;seed?:string;with_identity?:boolean;issue?:Issue};
+  prompt?:string;background?:string;seed?:string;with_identity?:boolean;issue?:Issue;
+  /** How each keyframe goes onto H3's canvas: with the start's size and offset, by figure height and floor, or as a whole. */
+  keyframes?:{figure_height:number|null; pictures:{image:string; frame:number; framing:'start'|'figure'|'whole'}[]}};
 export type MotionCommon = Omit<MotionDraft, 'direction'|'view_id'|'prompt'|'prompt_mode'>;
 export type DirectionOverride = Partial<Pick<MotionDraft, 'seed'|'view_id'>>&{prompt_layer?:PromptLayer;legacy_prompt?:string;legacy_full_body?:boolean};
 /** Absent: the motion comes from the prompt alone. `clean` renders the skeleton at half speed to avoid smear frames. */
 export type MotionSource = {kind:'skeleton'; ref:string; strength:number; clean:boolean} | {kind:'video'; ref:string};
+/** Pictures a special motion passes through and ends in. `at` is a percentage of the clip; null spaces them evenly. */
+export type Keyframes = {middle:{image:string; at:number|null}[]; end:string};
 export type ActionNode = {id:string; name:string; directions:Direction[]; common:MotionCommon; loop:boolean; use_identity:boolean;
   overrides:Partial<Record<Direction,DirectionOverride>>;
-  view_id:string;prompt_layer:PromptLayer;legacy_prompt?:string;legacy_full_body?:boolean;motion_source?:MotionSource};
+  view_id:string;prompt_layer:PromptLayer;legacy_prompt?:string;legacy_full_body?:boolean;motion_source?:MotionSource;keyframes?:Keyframes};
 export type ClipView = 'front'|'back'|'left'|'right'|'other';
 export type MotionScope = 'body'|'upper'|'arm-right'|'arm-left';
 /** A clip imported into the project, the interval used and (once read) its poses. `clip` is null in a shared copy
@@ -122,7 +126,8 @@ export type LibraryState = {items:{id:string;versions:LibraryVersion[]}[]; statu
   progress?:SetupProgress|null; facets?:LibraryFacets|null; mine?:SavedCase[]};
 export type ActionTemplate = {id:string; name:Localized; direction:Direction; settings:Partial<MotionCommon>; prompt_layer:PromptLayer;
   loop:boolean};
-export type JobDetails = {prompt?:string; detail:string; direction_input?:Pick<Image,'path'|'sha256'>; spec:{
+export type JobDetails = {prompt?:string; detail:string; direction_input?:Pick<Image,'path'|'sha256'>;
+  keyframe_inputs?:{frame:number; path:string}[]; spec:{
   seed:string; background?:string; settings:Partial<MotionDraft>;
   generation_reference?:Pick<Image,'path'|'sha256'>; identity_reference?:Pick<Image,'path'|'sha256'>;
   reference_layout?:{width:number;height:number;figure_height:number;ground:number};
@@ -130,7 +135,9 @@ export type JobDetails = {prompt?:string; detail:string; direction_input?:Pick<I
 export type EditableRecipe = {draft:MotionDraft; name:string; loop:boolean; omitted_guides:number;
   prompt_layer:PromptLayer; direction_detail:string; legacy_prompt:string; legacy_full_body:boolean;
   /** `own_references`: the take used other pictures than the project does now, so the new motion pins them. */
-  use_identity:boolean; own_references:boolean};
+  use_identity:boolean; own_references:boolean; keyframes?:Keyframes};
+/** What `versions.compare` returns: only the settings that are not the same in every version. */
+export type VersionDifferences = {differs:string[]; versions:{id:string; values:Record<string,unknown>}[]};
 export type Project = {id: string; root: string; name: string; draft: Template; paused: boolean; selected: string | null;
   library_origin?:{id:string;revision:number;example:boolean}|null;
   identity: string|null; preset: string|null; action_nodes: ActionNode[]; global_prompt:PromptLayer; pixel_draft: PixelDraft; canvas_draft: Partial<CanvasDraft>;
@@ -174,7 +181,7 @@ export type State = {project: Project | null; recent: string[]; release: string;
   native_issue:Issue|null; legacy_shutdown_failed?:boolean;
   engine?:EngineState};
 export type Engine = 'comfyui'|'tela'|'api';
-export type ApiProvider = {id:'minimax'|'minimax-global'|'modelscope'; has_key:boolean; anchor_end:boolean; publishes_pictures:boolean; durations:number[]};
+export type ApiProvider = {id:'minimax'|'minimax-global'|'modelscope'; has_key:boolean; anchor_end:boolean; end_reference:boolean; publishes_pictures:boolean; durations:number[]};
 export type EngineState = {engine:Engine; api_provider:ApiProvider['id']; api_publish:boolean;
   api:{tools_ready:boolean; tools_size:number; providers:ApiProvider[]}; vram_budget:string; ram_budget:string; spark:boolean; vram_budgets:string[]; ram_budgets:string[]; tela_samplers:string[];
   tela_schedulers:string[]; tela:{ready:boolean; engine_ready?:boolean; tools_ready?:boolean; version:string; size:number; path:string|null; development:boolean;

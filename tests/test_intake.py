@@ -84,6 +84,9 @@ class AssessTests(unittest.TestCase):
         draw.point((450, 440), fill=(10, 10, 10, 255))      # a detail inside the box after crop margin
         report = intake.assess(image, "identity")
         self.assertEqual(codes(report), {"specks": "fixable", "margin": "fixable"})
+        # A motion's own pictures may share one sheet, where the margins say how high the character stands.
+        for role in ("motion-reference", "keyframe"):
+            self.assertNotIn("margin", codes(intake.assess(image, role)))
         fixed = intake.apply(image, report["fixes"])
         alpha = np.asarray(fixed)[..., 3]
         self.assertLess(fixed.width, 300)
