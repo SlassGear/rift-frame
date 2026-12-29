@@ -18,7 +18,7 @@ import yaml
 
 from .. import core, generation, prompts, setup, workflow
 from ..motion_ref import graphs as motion_graphs, timeline
-from . import install
+from . import install, keyframes
 from .install import read_json
 from .messages import Notice, Progress
 from .pixels import read_png, relative, ingest
@@ -433,8 +433,9 @@ def generation_prompt(spec, background):
                                  notes=spec["prompt"])
 
 
-def safe_background(master, *, prefer_green=False):
-    palette = chroma.master_colors(master)
+def safe_background(master, *, prefer_green=False, colors=()):
+    """A background no color of the master, nor of the other palettes in `colors`, is lost against."""
+    palette = [color for group in (chroma.master_colors(master), *colors) for color in group]
     choices = (("#ff00ff", [255, 0, 255]), ("#00ff00", [0, 255, 0]))
     for color, rgb in reversed(choices) if prefer_green else choices:
         try:
@@ -520,14 +521,10 @@ def freeze_inputs(root, attempt, spec):
         core.replace_bytes(attempt / "identity.png", identity_bytes)
     poses = {}
     for row in pose_rows(spec.get("poses", []), spec["settings"]["frames"]):
-        frame = row["frame"]
-        path = core.contained(root, row["path"])
-        if core.digest(path) != row["sha256"]:
-            raise ValueError("Frozen H3 pose guide has changed")
-        local = attempt / frozen_pose_name(frame)
-        local.parent.mkdir(exist_ok=True)
-        core.replace_bytes(local, path.read_bytes())
-        poses[frame] = local
+        poses[row["frame"]] = keyframes.freeze(root, attempt, row, frozen_pose_name(row["frame"]),
+                                               keyframes.framed_name(row["frame"]))
+    end = spec.get("end_reference")
+    end = keyframes.freeze(root, attempt, end, *keyframes.END_FILES) if end else None
     control = spec.get("motion_control")
     if control:
         path = core.contained(root, control["poses"]["path"])
@@ -540,7 +537,8 @@ def freeze_inputs(root, attempt, spec):
         if core.digest(path) != clip["sha256"]:
             raise ValueError("The frozen reference video has changed")
         core.replace_bytes(attempt / ("reference-video" + path.suffix.lower()), path.read_bytes())
-    return dict(background=background, prompt=prompt, reference=reference, layout=layout, upload=upload, poses=poses)
+    return dict(background=background, prompt=prompt, reference=reference, layout=layout, upload=upload, poses=poses,
+                end=end)
 
 
 def motion_summary(spec):
@@ -581,7 +579,8 @@ def ingest_raw(root, attempt, spec, raw_dir, state, *, workflow_file, extra=None
                   workflow=relative(root, workflow_file), api_graph_sha256=state["graph_sha256"],
                   **({"identity_reference_sha256": state["identity_reference_sha256"]}
                      if "identity_reference_sha256" in state else {}),
-                  **({"motion_source": summary} if summary else {}), **(extra or {})))
+                  **({"motion_source": summary} if summary else {}),
+                  **({"keyframes": guides} if (guides := keyframes.summary(spec)) else {}), **(extra or {})))
 
 
 def equivalent_graph(attempt, spec, frozen):
@@ -589,7 +588,8 @@ def equivalent_graph(attempt, spec, frozen):
     core.write_json(attempt / "workflow.api.json", workflow.graph(
         "master.png", attempt.name, spec["settings"], frozen["prompt"], int(spec["seed"]),
         poses={frame: local.name for frame, local in frozen["poses"].items()}, background=frozen["background"],
-        identity_reference="identity.png" if spec.get("identity_reference") else None))
+        identity_reference="identity.png" if spec.get("identity_reference") else None,
+        end_reference=frozen["end"].name if frozen["end"] else None))
 
 
 def tela_request(attempt, spec, frozen, pack, choice, models):
@@ -609,10 +609,15 @@ def tela_request(attempt, spec, frozen, pack, choice, models):
     keyframe = attempt / "tela-reference.png"
     prepared.save(keyframe)  # opaque RGB, the picture ComfyUI hands to the H3 nodes
     anchor_end = settings.get("anchor_end", True)
+    last = keyframe
+    if frozen["end"]:
+        last = attempt / "tela-end.png"
+        prepare_reference(read_png(frozen["end"]), frozen["background"], width, height,
+                          allow_upscale=settings.get("allow_upscale", True)).save(last)
     sheets, pins = [], []
     if spec.get("identity_reference"):
-        # Like MiniMaxH3ReferenceToVideo without a VAE: both pictures reach only the prompt encoder.
-        sheets = [str(keyframe), str(attempt / "identity.png")]
+        # Like MiniMaxH3ReferenceToVideo without a VAE: these pictures reach only the prompt encoder.
+        sheets = [str(keyframe), str(attempt / "identity.png"), *([str(last)] if last != keyframe else [])]
     prompt_refs = len(sheets)
     for frame, local in sorted(frozen["poses"].items()):
         pose = prepare_reference(read_png(local), frozen["background"], width, height,
@@ -625,7 +630,7 @@ def tela_request(attempt, spec, frozen, pack, choice, models):
         pins = ["none"] * prompt_refs + pins
     budget = choice["vram_budget"]
     rows = tela.options({key: models[key]["path"] for key in models}, settings, pack.location(),
-                        first=str(keyframe), last=str(keyframe) if anchor_end else None, prompt_refs=prompt_refs,
+                        first=str(keyframe), last=str(last) if anchor_end else None, prompt_refs=prompt_refs,
                         pins=pins, vram_budget=None if budget == "auto" else budget, spark=choice.get("spark", False))
     tools = pack.tools_dir()
     return dict(engine_root=str(pack.location()), engine_version=pack.version, options=rows, prompt=frozen["prompt"],
@@ -655,6 +660,7 @@ def h3_tela(pack, choice, models, root, attempt, spec, *, cancelled, progress, c
                  prompt_sha256=core.digest(attempt / "prompt.txt"), graph_sha256=core.digest(attempt / "tela-request.json"))
     if spec.get("identity_reference"):
         state["identity_reference_sha256"] = spec["identity_reference"]["sha256"]
+    state.update(keyframes.sent_digests(frozen))
     if frozen["layout"]:
         state["direction_input_sha256"] = core.digest(frozen["upload"])
         state["reference_layout"] = frozen["layout"]
@@ -784,16 +790,18 @@ def h3_api(pack, provider, keys, root, attempt, spec, *, cancelled, progress, cl
         if service.prompt_limit and len(prompt) > service.prompt_limit:
             raise Notice("api.promptTooLong", f"This H3 service takes at most {service.prompt_limit} characters",
                          {"limit": service.prompt_limit, "count": len(prompt)})
-        prepared = prepare_reference(read_png(frozen["upload"]), frozen["background"], settings["width"],
-                                     settings["height"], allow_upscale=settings.get("allow_upscale", True))
-        prepared.save(attempt / "api-reference.png")
-        png = (attempt / "api-reference.png").read_bytes()
+        pictures = []
+        for picture, name in ((frozen["upload"], "api-reference.png"), (frozen["end"], "api-end.png")):
+            if picture:
+                prepare_reference(read_png(picture), frozen["background"], settings["width"], settings["height"],
+                                  allow_upscale=settings.get("allow_upscale", True)).save(attempt / name)
+                pictures.append((attempt / name).read_bytes())
         core.replace_bytes(attempt / "prompt.txt", prompt.encode("utf-8"))
         equivalent_graph(attempt, spec, frozen)
         state = dict(run_id=attempt.name, engine="api", provider=provider, model=service.model, status="prepared",
                      submission_attempts=0, seconds=seconds, background=frozen["background"],
                      master_sha256=frozen["reference"]["sha256"], approved_master_sha256=spec["master"]["sha256"],
-                     prompt_sha256=core.digest(attempt / "prompt.txt"))
+                     prompt_sha256=core.digest(attempt / "prompt.txt"), **keyframes.sent_digests(frozen))
         if provider == "custom":
             state["address"] = service.base
         if frozen["layout"]:
@@ -803,8 +811,9 @@ def h3_api(pack, provider, keys, root, attempt, spec, *, cancelled, progress, cl
         progress(Progress("progress.apiSend", "Sending the take to the H3 service", {}))
         try:
             stopped()
-            body = service.body(settings, prompt, seconds, int(spec["seed"]), service.picture(key, png, state, save))
-            core.write_json(request_file, api.request_record(body, png))
+            body = service.body(settings, prompt, seconds, int(spec["seed"]),
+                                [service.picture(key, png, state, save) for png in pictures])
+            core.write_json(request_file, api.request_record(body, pictures))
             state["graph_sha256"] = core.digest(request_file)
             with send_gate():
                 stopped()
@@ -992,8 +1001,10 @@ def h3(runtime, root, attempt, spec, *, cancelled, progress, closing=lambda: Fal
             identity_image = generation.upload(service["url"], attempt / "identity.png", run_id + "-identity.png")
         poses = {frame: generation.upload(service["url"], local, f"{run_id}-pose-{frame:03d}.png")
                  for frame, local in frozen["poses"].items()}
+        end_image = generation.upload(service["url"], frozen["end"], run_id + "-end.png") if frozen["end"] else None
         graph = workflow.graph(image, run_id, spec["settings"], prompt, int(spec["seed"]),
-                               poses=poses, background=background, identity_reference=identity_image)
+                               poses=poses, background=background, identity_reference=identity_image,
+                               end_reference=end_image)
         control = spec.get("motion_control")
         if control:
             progress(Progress("progress.motionFit", "Fitting the reference motion to the character", {}))
@@ -1016,6 +1027,7 @@ def h3(runtime, root, attempt, spec, *, cancelled, progress, closing=lambda: Fal
                      graph_sha256=core.digest(attempt / "workflow.api.json"))
         if identity:
             state["identity_reference_sha256"] = identity["sha256"]
+        state.update(keyframes.sent_digests(frozen))
         if control:
             state["motion_control_sha256"] = core.digest(attempt / "motion-control.json")
         if clip:

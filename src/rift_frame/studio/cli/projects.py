@@ -7,7 +7,7 @@ from ..messages import Notice
 from . import view
 from .base import DIRECTIONS, command, deletion, group, own_text, pair, path, switch
 
-ROLES = ("direction", "design", "reference", "motion-reference")
+ROLES = ("direction", "design", "reference", "motion-reference", "keyframe")
 FITS = ("canvas", "original")
 FIT_HELP = "canvas: enlarge a small character to the canvas's usual height for H3; original: keep it at its own size"
 WORKER_ROLES = {"direction": "master", "design": "identity"}
@@ -237,7 +237,7 @@ def add_commands(sub):
         q.add_argument("png", type=path, help="PNG file; it is never changed")
         q.add_argument("--role", choices=ROLES, required=True, help="direction: transparent full body seen from one of the eight "
                        "directions; design: the character design; reference: kept for later; motion-reference: a start image "
-                       "for one motion")
+                       "for one motion; keyframe: a middle or end image")
     q.add_argument("--direction", choices=DIRECTIONS, help="Direction the character faces, for --role direction")
     q.add_argument("--fix", action="store_true", help="Apply every fix `image check` offers to the imported copy")
     q.add_argument("--accept", action="store_true", help="Import although the check gave advice")

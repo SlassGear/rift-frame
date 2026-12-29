@@ -85,9 +85,11 @@ def clean(p, value):
 # ---------------------------------------------------------------- samples
 
 def default_samples(p):
-    """The selected design's direction masters; without masters (imported clips only), each clip's first frame."""
+    """The selected design's direction masters; without masters the start pictures of the motions, whose raw clips have
+    a solid background, and with neither (imported clips only) each clip's first frame."""
     out = []
-    for id in p.get("masters").values():
+    starts = dict.fromkeys(node["view_id"] for node in p.get("action_nodes") or [] if node["view_id"])
+    for id in p.get("masters").values() or starts:
         try:
             out.append(p.artifact(id, "image")["path"])
         except ValueError:

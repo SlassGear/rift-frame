@@ -104,6 +104,7 @@ def call(method, url, key, body=None, *, headers=None, timeout=60):
 
 class MiniMax:
     anchor_end = True
+    end_reference = True
     publishes_pictures = False
     durations = tuple(range(4, 16))
     prompt_limit = 7000
@@ -112,11 +113,12 @@ class MiniMax:
     def __init__(self, base):
         self.base = base
 
-    def body(self, settings, prompt, seconds, seed, picture):
-        roles = ["first_frame"] + (["last_frame"] if settings.get("anchor_end", True) else [])
+    def body(self, settings, prompt, seconds, seed, pictures):
+        """`pictures` holds the first frame and, when it is another picture, the last one."""
+        ends = [("first_frame", pictures[0])] + ([("last_frame", pictures[-1])] if settings.get("anchor_end", True) else [])
         return dict(model=self.model, resolution="768P", duration=seconds, ratio="adaptive", generate_audio=False,
                     content=[dict(type="text", text=prompt)] + [
-                        dict(type="image_url", image_url=dict(url=picture), role=role) for role in roles])
+                        dict(type="image_url", image_url=dict(url=picture), role=role) for role, picture in ends])
 
     def picture(self, key, png, state, save):
         return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
@@ -141,6 +143,7 @@ class Custom(MiniMax):
 
 class ModelScope:
     anchor_end = False
+    end_reference = False
     publishes_pictures = True
     durations = (3, 5, 10)
     prompt_limit = None
@@ -149,9 +152,9 @@ class ModelScope:
     hub = "https://www.modelscope.cn"
     prefix = "rift-frame-ref-"
 
-    def body(self, settings, prompt, seconds, seed, picture):
+    def body(self, settings, prompt, seconds, seed, pictures):
         return dict(model=self.model, prompt=prompt, size=f"{settings['width']}x{settings['height']}", duration=seconds,
-                    steps=settings["steps"], seed=seed % 2**31, media=[dict(type="image", url=picture)])
+                    steps=settings["steps"], seed=seed % 2**31, media=[dict(type="image", url=pictures[0])])
 
     def hub_call(self, method, path, key, body=None):
         reply = call(method, self.hub + path, key, body, headers={"Cookie": "m_session_id=" + key})
@@ -258,6 +261,8 @@ def unsupported(provider, spec):
     for key in ("motion_control", "reference_video", "poses", "identity_reference"):
         if spec.get(key):
             return key
+    if spec.get("end_reference") and not PROVIDERS[provider].end_reference:
+        return "end_reference"
     if spec["settings"].get("anchor_end", True) and not PROVIDERS[provider].anchor_end:
         return "anchor_end"
     return None
@@ -358,8 +363,9 @@ def follow(service, key, state, video, *, stopped, progress, unknown):
             time.sleep(.25)
 
 
-def request_record(body, png):
-    """The request as sent, with the picture named by its digest."""
+def request_record(body, pictures):
+    """The request as sent, with each picture named by its digest."""
     text = json.dumps(body, ensure_ascii=False)
-    inline = base64.b64encode(png).decode("ascii")
-    return json.loads(text.replace(inline, "sha256:" + hashlib.sha256(png).hexdigest()))
+    for png in pictures:
+        text = text.replace(base64.b64encode(png).decode("ascii"), "sha256:" + hashlib.sha256(png).hexdigest())
+    return json.loads(text)

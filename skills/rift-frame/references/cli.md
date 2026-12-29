@@ -15,7 +15,7 @@ Every command beside what it does in the desktop app. Options: `rift-frame <comm
 | `project hide`, `project restore` | Remove from project | Files stay on disk |
 | `project delete` | Delete permanently | A raw clip takes its finished versions along. Prints what would go until `--yes` |
 | `image check` | Check in the import window | |
-| `image import` | Import PNG | `--fix` applies the offered fixes to a copy; `--accept` ignores advice; `--fit canvas\|original` is required for a small character: ask the user |
+| `image import` | Import PNG | `--fix` applies the offered fixes to a copy; `--accept` ignores advice; `--fit canvas\|original` is required for a small character: ask the user. `--role motion-reference` for a motion's own start picture, `keyframe` for its middle and end pictures |
 | `image set-identity` | Use as character design | |
 | `image set-master` | Use for this direction | `--fit` as above |
 | `image fit` | Fit to canvas / Keep original size | `--to canvas\|original`; takes directions or image ids |
@@ -30,9 +30,9 @@ Every command beside what it does in the desktop app. Options: `rift-frame <comm
 | `action list` | Motion cards | |
 | `action templates` | Add motion | Kinds, ready-made motions, defaults |
 | `action add` | Add motion | `custom` needs `--prompt detailed_description=...` |
-| `action copy`, `action set`, `action remove` | Card menu, motion editor | Options left out stay as they are |
+| `action copy`, `action set`, `action remove` | Card menu, motion editor | Options left out stay as they are. Not for walk and run: `--view` another start picture, `--middle IMAGE@40` (repeat; percent of the clip, evenly spaced without it), `--end IMAGE`; `--clear-keyframes` goes back |
 | `action from-recipe` | Use this recipe | Exact settings of an earlier clip |
-| `action follow-project` | Follow the project | Drops a motion's own reference pictures |
+| `action follow-project` | Follow the project | Drops a motion's own start picture and design; middle and end pictures stay |
 | `action prompt` | Submitted prompt | Free; generates nothing |
 | `motion list` | Reference motions | |
 | `motion import` | Import video | Needs the local runtime |
@@ -53,7 +53,7 @@ Every command beside what it does in the desktop app. Options: `rift-frame <comm
 | `pixels run` | Process | Without targets: every clip not finished yet |
 | `pixels set` | Finishing settings | On a motion for all its clips, on a clip for that clip. Affects the next `pixels run`. `--stabilize` (off by default) removes pixels that flicker where the picture holds still |
 | `pixels failure` | Why matting failed | Suggests an `--edge` value |
-| `clip sheet` | Frame-by-frame preview | One numbered PNG; shows the palette pass when it is on |
+| `clip sheet` | Frame-by-frame preview | One numbered PNG; shows the palette pass when it is on. With 2 to 4 versions (Compare versions): one row each at the same moments, and the settings that differ |
 
 ## Palette
 

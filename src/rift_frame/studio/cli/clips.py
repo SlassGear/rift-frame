@@ -1,4 +1,5 @@
 """generate, source, pixels, clip, export and queue commands: from a planned motion to delivered sprites."""
+from fractions import Fraction
 from pathlib import Path
 import re
 
@@ -195,10 +196,11 @@ def failure(args, session):
 
 # ---------------------------------------------------------------- review
 
-def sheet(args, session):
+def shown_frames(args, session, text):
+    """One version with its frames and their durations; finished ones in the chosen size."""
     p = session.project
     rows = [{**row, "what": "finished"} for row in p["renders"]] + [{**row, "what": "raw"} for row in p["sources"]]
-    found = session.find(rows, args.clip, "finished version or raw clip")
+    found = session.find(rows, text, "finished version or raw clip")
     if found["what"] == "raw":
         frames, size, processed = found["frames"], found["size"], False
     else:
@@ -209,15 +211,63 @@ def sheet(args, session):
                          {"choices": [v["size"] for v in found["variants"]]})
         frames, size = variant["frames"], [variant["size"]] * 2
         processed = bool((p.get("postprocess") or {}).get("enabled")) and not args.without_postprocess
+
+    def file(row):
+        return session.call("post.asset", path=row["path"]) if processed else session.path(row["path"])
+    return found, frames, size, processed, file
+
+
+def sheet(args, session):
+    if len(args.clips) > 1:
+        return compare_sheet(args, session)
+    found, frames, size, processed, file = shown_frames(args, session, args.clips[0])
     count = len(frames)
     every = args.every or max(1, -(-count // 48))
-    paths = [session.path(row["path"]) for row in frames]
-    if processed:
-        paths = [session.call("post.asset", path=row["path"]) if i % every == 0 else None for i, row in enumerate(frames)]
+    paths = [file(row) if i % every == 0 else None for i, row in enumerate(frames)]
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     shown = contact_sheet.build(paths, args.out, cell=args.cell, columns=args.columns, every=every)
     return {"sheet": args.out, "clip": found["id"], "label": found["label"], "direction": found["direction"], "frames": count,
             "shown": shown, "frame_size": size, "postprocessed": processed}
+
+
+def played_frames(session, found, frames, size, processed, file):
+    """The frames a finished version plays once the cadence and its own frame list are applied."""
+    rows = (found.get("cadence") or {}).get("frames")
+    if not rows:
+        return found, frames, size, processed, file
+    played = []
+    for index, duration, *_, paint in ((*row, None) if len(row) == 4 else row for row in rows):
+        painted = paint if paint and paint["size"] == size[0] else None
+        played.append({**frames[index], "duration": duration, "index": index, **({"painted": painted["path"]} if painted else {})})
+    return found, played, size, processed, lambda row: session.path(row["painted"]) if "painted" in row else file(row)
+
+
+def compare_sheet(args, session):
+    """One row per version, every column the same moment, as the app plays them side by side."""
+    if args.every:
+        raise ValueError("--every is for one clip; use --columns to choose how many moments several versions show")
+    versions = [played_frames(session, *shown_frames(args, session, text)) for text in args.clips]
+    if len({row[0]["what"] for row in versions}) > 1:
+        raise ValueError("Compare raw clips with raw clips, or finished versions with finished versions")
+    kind = "render" if versions[0][0]["what"] == "finished" else "source"
+    compared = session.call("versions.compare", kind=kind, ids=[row[0]["id"] for row in versions])
+    lengths = [sum(float(Fraction(frame["duration"])) for frame in row[1]) for row in versions]
+    columns = args.columns or 12
+    if not 1 <= columns * len(versions) <= contact_sheet.MAX_CELLS:
+        raise ValueError(f"A sheet holds at most {contact_sheet.MAX_CELLS} frames; use fewer --columns")
+    moments, rows, report = [max(lengths) * place / columns for place in range(columns)], [], []
+    for (found, frames, size, processed, file), differs in zip(versions, compared["versions"]):
+        options = found.get("options") or found["provenance"]
+        shown = [contact_sheet.frame_at([float(Fraction(frame["duration"])) for frame in frames], moment,
+                                        loop=options.get("loop", True)) for moment in moments]
+        number = view.version(found)
+        rows.append((f"v{number}" if number else found["id"][:6], [(frames[index].get("index", index), file(frames[index])) for index in shown]))
+        report.append({"clip": found["id"], "label": found["label"], "direction": found["direction"], "version": number,
+                       "frames": len(frames), "shown": [frames[index].get("index", index) for index in shown], "frame_size": size, "postprocessed": processed,
+                       "differs": differs["values"]})
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    contact_sheet.build_rows(rows, args.out, cell=args.cell)
+    return {"sheet": args.out, "seconds": [round(moment, 3) for moment in moments], "versions": report}
 
 
 # ---------------------------------------------------------------- export
@@ -473,12 +523,14 @@ def add_commands(sub):
     q.add_argument("task", help="Task id from `queue list --failed`")
 
     g = group(sub, "clip", "Look at clips", "clip sheet r-0f3a --out sheet.png")
-    q = command(g, "sheet", sheet, "Write a clip's frames into one numbered PNG for review", "clip sheet r-0f3a --out sheet.png")
-    q.add_argument("clip", help="Finished version or raw clip id")
+    q = command(g, "sheet", sheet, "Write a clip's frames into one numbered PNG for review, or compare several versions",
+                "clip sheet r-0f3a --out sheet.png")
+    q.add_argument("clips", nargs="+", metavar="clip",
+                   help="Finished version or raw clip id; 2 to 4 of them make one row each, with their differing settings")
     q.add_argument("--out", type=path, required=True, help="PNG to write")
     q.add_argument("--size", type=int, choices=pixels.SIZES, help="Sprite size (default: the largest)")
     q.add_argument("--every", type=int, help="Show every Nth frame (default: at most 48 frames)")
-    q.add_argument("--columns", type=int, help="Frames per row")
+    q.add_argument("--columns", type=int, help="Frames per row (several versions: moments shown, default 12)")
     q.add_argument("--cell", type=int, default=192, help="Cell size in pixels (default 192)")
     q.add_argument("--without-postprocess", action="store_true", help="Show the frames before palette post-processing")
 

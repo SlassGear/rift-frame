@@ -2421,6 +2421,462 @@
     }
    ],
    "expect": null
+  },
+  {
+   "name": "a special motion needs no direction image",
+   "fn": "newAction",
+   "args": [
+    {
+     "id": "new",
+     "kind": "custom",
+     "name": "Name",
+     "ready": [],
+     "preferred": "E",
+     "defaults": {
+      "action": "walk",
+      "seed": "41",
+      "background": "auto",
+      "identity_id": "",
+      "auto_pixels": true,
+      "anchor_end": true,
+      "frames": 56,
+      "steps": 40,
+      "direction": "S",
+      "view_id": "",
+      "prompt": "",
+      "prompt_mode": "studio"
+     }
+    }
+   ],
+   "expect": {
+    "id": "new",
+    "name": "Name",
+    "directions": [
+     "E"
+    ],
+    "common": {
+     "action": "custom",
+     "seed": "41",
+     "background": "auto",
+     "identity_id": "",
+     "auto_pixels": true,
+     "anchor_end": true,
+     "frames": 56,
+     "steps": 40
+    },
+    "loop": true,
+    "use_identity": true,
+    "view_id": "",
+    "prompt_layer": {},
+    "overrides": {}
+   }
+  },
+  {
+   "name": "a take brings its keyframes back",
+   "fn": "actionFromRecipe",
+   "args": [
+    {
+     "draft": {
+      "action": "idle-look",
+      "seed": "41",
+      "background": "auto",
+      "identity_id": "",
+      "auto_pixels": true,
+      "anchor_end": true,
+      "frames": 56,
+      "steps": 40,
+      "direction": "N",
+      "view_id": "",
+      "prompt": "",
+      "prompt_mode": "studio"
+     },
+     "name": "Old",
+     "loop": false,
+     "omitted_guides": 0,
+     "prompt_layer": {
+      "summary": "x"
+     },
+     "direction_detail": "",
+     "legacy_prompt": "old",
+     "legacy_full_body": true,
+     "use_identity": true,
+     "own_references": false,
+     "keyframes": {
+      "middle": [
+       {
+        "image": "m1",
+        "at": null
+       }
+      ],
+      "end": "e1"
+     }
+    },
+    "new"
+   ],
+   "expect": {
+    "id": "new",
+    "name": "Old",
+    "directions": [
+     "N"
+    ],
+    "common": {
+     "action": "idle-look",
+     "seed": "41",
+     "background": "auto",
+     "identity_id": "",
+     "auto_pixels": true,
+     "anchor_end": true,
+     "frames": 56,
+     "steps": 40
+    },
+    "loop": false,
+    "use_identity": true,
+    "view_id": "",
+    "prompt_layer": {
+     "summary": "x"
+    },
+    "overrides": {},
+    "legacy_prompt": "old",
+    "legacy_full_body": true,
+    "keyframes": {
+     "middle": [
+      {
+       "image": "m1",
+       "at": null
+      }
+     ],
+     "end": "e1"
+    }
+   }
+  },
+  {
+   "name": "middle and end pictures do not stand in for the project's",
+   "fn": "ownReferences",
+   "args": [
+    {
+     "id": "a",
+     "view_id": "v1",
+     "use_identity": true,
+     "loop": true,
+     "common": {
+      "action": "custom",
+      "identity_id": ""
+     },
+     "overrides": {},
+     "keyframes": {
+      "middle": [
+       {
+        "image": "m1",
+        "at": null
+       },
+       {
+        "image": "v1",
+        "at": 50
+       }
+      ],
+      "end": "e1"
+     }
+    }
+   ],
+   "expect": [
+    "v1"
+   ]
+  },
+  {
+   "name": "following the project keeps the middle and end pictures",
+   "fn": "followProject",
+   "args": [
+    {
+     "id": "a",
+     "view_id": "v1",
+     "use_identity": true,
+     "loop": true,
+     "common": {
+      "action": "custom",
+      "identity_id": ""
+     },
+     "overrides": {},
+     "keyframes": {
+      "middle": [
+       {
+        "image": "m1",
+        "at": null
+       }
+      ],
+      "end": ""
+     }
+    },
+    null
+   ],
+   "expect": {
+    "id": "a",
+    "view_id": "",
+    "use_identity": true,
+    "loop": true,
+    "common": {
+     "action": "custom",
+     "identity_id": ""
+    },
+    "overrides": {},
+    "keyframes": {
+     "middle": [
+      {
+       "image": "m1",
+       "at": null
+      }
+     ],
+     "end": ""
+    }
+   }
+  },
+  {
+   "name": "a first end picture ends the loop",
+   "fn": "withKeyframes",
+   "args": [
+    {
+     "id": "a",
+     "view_id": "v1",
+     "use_identity": true,
+     "loop": true,
+     "common": {
+      "action": "custom",
+      "identity_id": ""
+     },
+     "overrides": {}
+    },
+    {
+     "middle": [],
+     "end": "e1"
+    }
+   ],
+   "expect": {
+    "id": "a",
+    "view_id": "v1",
+    "use_identity": true,
+    "loop": false,
+    "common": {
+     "action": "custom",
+     "identity_id": ""
+    },
+    "overrides": {},
+    "keyframes": {
+     "middle": [],
+     "end": "e1"
+    }
+   }
+  },
+  {
+   "name": "another end picture keeps the choice to loop",
+   "fn": "withKeyframes",
+   "args": [
+    {
+     "id": "a",
+     "view_id": "v1",
+     "use_identity": true,
+     "loop": true,
+     "common": {
+      "action": "custom",
+      "identity_id": ""
+     },
+     "overrides": {},
+     "keyframes": {
+      "middle": [],
+      "end": "e1"
+     }
+    },
+    {
+     "middle": [],
+     "end": "e2"
+    }
+   ],
+   "expect": {
+    "id": "a",
+    "view_id": "v1",
+    "use_identity": true,
+    "loop": true,
+    "common": {
+     "action": "custom",
+     "identity_id": ""
+    },
+    "overrides": {},
+    "keyframes": {
+     "middle": [],
+     "end": "e2"
+    }
+   }
+  },
+  {
+   "name": "middle pictures leave the loop alone",
+   "fn": "withKeyframes",
+   "args": [
+    {
+     "id": "a",
+     "view_id": "v1",
+     "use_identity": true,
+     "loop": true,
+     "common": {
+      "action": "custom",
+      "identity_id": ""
+     },
+     "overrides": {}
+    },
+    {
+     "middle": [
+      {
+       "image": "m1",
+       "at": 30
+      }
+     ],
+     "end": ""
+    }
+   ],
+   "expect": {
+    "id": "a",
+    "view_id": "v1",
+    "use_identity": true,
+    "loop": true,
+    "common": {
+     "action": "custom",
+     "identity_id": ""
+    },
+    "overrides": {},
+    "keyframes": {
+     "middle": [
+      {
+       "image": "m1",
+       "at": 30
+      }
+     ],
+     "end": ""
+    }
+   }
+  },
+  {
+   "name": "no pictures means no field",
+   "fn": "withKeyframes",
+   "args": [
+    {
+     "id": "a",
+     "view_id": "v1",
+     "use_identity": true,
+     "loop": true,
+     "common": {
+      "action": "custom",
+      "identity_id": ""
+     },
+     "overrides": {},
+     "keyframes": {
+      "middle": [],
+      "end": "e1"
+     }
+    },
+    {
+     "middle": [],
+     "end": ""
+    }
+   ],
+   "expect": {
+    "id": "a",
+    "view_id": "v1",
+    "use_identity": true,
+    "loop": true,
+    "common": {
+     "action": "custom",
+     "identity_id": ""
+    },
+    "overrides": {}
+   }
+  },
+  {
+   "name": "even moments",
+   "fn": "middleFrames",
+   "args": [
+    [
+     {
+      "image": "a",
+      "at": null
+     },
+     {
+      "image": "b",
+      "at": null
+     },
+     {
+      "image": "c",
+      "at": null
+     }
+    ],
+    56
+   ],
+   "expect": [
+    14,
+    28,
+    41
+   ]
+  },
+  {
+   "name": "moments as a share of the clip",
+   "fn": "middleFrames",
+   "args": [
+    [
+     {
+      "image": "a",
+      "at": 1
+     },
+     {
+      "image": "b",
+      "at": 50
+     },
+     {
+      "image": "c",
+      "at": 99
+     }
+    ],
+    22
+   ],
+   "expect": [
+    1,
+    11,
+    20
+   ]
+  },
+  {
+   "name": "a special motion's own picture in a direction the project lacks",
+   "fn": "firstFrame",
+   "args": [
+    {
+     "masters": {},
+     "images": [
+      {
+       "id": "own",
+       "provenance": {}
+      }
+     ],
+     "figure_sizes": {
+      "own": [
+       300,
+       700
+      ]
+     }
+    },
+    {
+     "directions": [
+      "S"
+     ],
+     "view_id": "own",
+     "overrides": {},
+     "common": {
+      "action": "custom",
+      "width": 768,
+      "height": 768,
+      "allow_upscale": false
+     }
+    }
+   ],
+   "expect": {
+    "height": 600,
+    "standard": 600,
+    "small": []
+   }
   }
  ]
 }

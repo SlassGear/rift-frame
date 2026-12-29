@@ -154,6 +154,22 @@ class ProjectFlow(CliCase):
         run("action", "remove", "Walk (copy)", "--yes")
         self.assertEqual([row["name"] for row in run("action", "list")["motions"]], ["Walk"])
 
+        # A special motion with pictures of its own needs no direction image.
+        pictures = {name: figure(self.root / f"{name}.png", shift=index * 4) for index, name in enumerate(("stand", "crouch", "land"))}
+        stand, crouch, land = [run("image", "import", file, "--role", "motion-reference" if name == "stand" else "keyframe",
+                                   "--accept", *(("--fit", "original") if name == "stand" else ()))["images"][0]["id"]
+                               for name, file in pictures.items()]
+        hop = run("action", "add", "custom", "--name", "Hop", "--directions", "N", "--view", stand, "--middle", f"{crouch}@40",
+                  "--end", land, "--prompt", "detailed_description=Hop once")
+        self.assertEqual((hop["view"], hop["loop"], hop["keyframes"]),
+                         (stand, False, {"middle": [{"image": crouch, "at": 40}], "end": land}))
+        shown = run("action", "prompt", "Hop")["keyframes"]["pictures"]
+        self.assertEqual([(row["image"], row["framing"]) for row in shown], [(crouch, "start"), (land, "start")])
+        self.assertIn("walk", run("action", "set", "Walk", "--end", land, code=2)["error"].lower())
+        self.assertEqual(run("action", "set", "Hop", "--end", "none")["keyframes"], {"middle": [{"image": crouch, "at": 40}], "end": ""})
+        self.assertIsNone(run("action", "set", "Hop", "--clear-keyframes")["keyframes"])
+        run("action", "remove", "Hop", "--yes")
+
         # Nothing here can generate: the command says what is missing and leaves no task behind.
         blocked = run("generate", "Walk", code=2)
         self.assertTrue(blocked["key"].startswith("h3Setup."), blocked)
@@ -173,6 +189,10 @@ class ProjectFlow(CliCase):
         self.assertEqual((sheet["shown"], sheet["frame_size"]), ([0, 1, 2, 3, 4, 5], [128, 128]))
         with Image.open(sheet["sheet"]) as image:
             self.assertEqual(image.size, (576, 412))
+        both = run("clip", "sheet", version, version, "--out", self.root / "both.png", code=2)
+        self.assertEqual(both["key"], "compare.count")
+        mixed = run("clip", "sheet", version, clip["id"], "--out", self.root / "both.png", code=2)
+        self.assertIn("Compare raw clips with raw clips", mixed["error"])
         self.assertTrue(run("post", "set", "--on", "--profile", "auto")["enabled"])
         self.assertTrue(run("clip", "sheet", version, "--out", self.root / "post.png")["postprocessed"])
         self.assertTrue(all(Path(row["post"]).is_file() for row in run("post", "preview", version)["frames"]))
@@ -185,6 +205,12 @@ class ProjectFlow(CliCase):
         self.assertEqual(run("cadence", "set", version, "--reset")["clips"][0]["own_settings"], {})
         chosen = run("cadence", "frames", version, "--frames", "5:250,0:80,5:80")
         self.assertEqual((chosen["custom_frames"], [step["frame"] for step in chosen["steps"]]), (True, [5, 0, 5]))
+        # Another version of the clip still plays every frame; the comparison shows both as they play.
+        [again] = run("pixels", "run", clip["id"])["finished"]
+        both = run("clip", "sheet", version, again["id"], "--out", self.root / "both.png", "--columns", "4")
+        self.assertEqual(set(both["versions"][0]["differs"]), {"finishing.played"})
+        self.assertEqual(set(both["versions"][0]["shown"]), {0, 5})
+        self.assertEqual(run("project", "delete", again["id"], "--yes")["deleted"]["renders"], 1)
         self.assertFalse(run("cadence", "frames", version, "--clear")["custom_frames"])
         self.assertEqual(len(run("cadence", "scores", version)["scores"]), 6)
         self.assertIn("Give --on", run("cadence", "set", code=2)["error"])

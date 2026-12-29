@@ -1,4 +1,4 @@
-import {isDirectionalMotion, type ActionNode, type ActionTemplate, type Direction, type DirectionOverride, type EditableRecipe, type Motion,
+import {isDirectionalMotion, type ActionNode, type ActionTemplate, type Direction, type DirectionOverride, type EditableRecipe, type Keyframes, type Motion,
   type MotionDraft, type MotionSource, type Project, type Source, type Workspace} from './types';
 import {branchSources} from './canvas-model';
 
@@ -12,7 +12,7 @@ const fromVideoPrompt='The character performs the movement of the reference moti
 export function newAction({id,kind,name,ready,preferred,defaults,template,source}:{id:string;kind:Motion;name:string;
   ready:Direction[];preferred:Direction;defaults:MotionDraft;template?:ActionTemplate;source?:MotionSource}):ActionNode {
   const {direction:_,view_id:__,prompt:___,prompt_mode:____,...common}=defaults;
-  return {id,name,directions:isDirectionalMotion(kind)?ready:[ready.includes(preferred)?preferred:ready[0]],
+  return {id,name,directions:isDirectionalMotion(kind)?ready:[ready.includes(preferred)||!ready.length?preferred:ready[0]],
     common:{...common,...template?.settings,action:kind,...source?.kind==='skeleton'?{anchor_end:false}:{}},
     loop:template?.loop??true,use_identity:true,view_id:'',prompt_layer:template?.prompt_layer??{},overrides:{},
     // The reference carries the movement; this starting prompt only has to say so, and the user refines it.
@@ -45,10 +45,23 @@ export function actionFromRecipe(recipe:EditableRecipe,id:string):ActionNode {
   return {id,name:recipe.name,directions:[direction],common,loop:recipe.loop,
     use_identity:recipe.use_identity,view_id:directional?'':view_id,
     prompt_layer:recipe.prompt_layer,legacy_prompt:recipe.legacy_prompt||undefined,legacy_full_body:recipe.legacy_full_body||undefined,
-    overrides:directional?{[direction]:delta}:{}};
+    overrides:directional?{[direction]:delta}:{},...recipe.keyframes?{keyframes:recipe.keyframes}:{}};
 }
 
-/** Pictures this motion uses instead of the project's. */
+const keyframeImages=(node:ActionNode)=>[...node.keyframes?.middle.map(row=>row.image)??[],node.keyframes?.end??''].filter(id=>!!id);
+
+/** Every picture a motion brings, for lists of what is in use. */
+export const motionImages=(node:ActionNode)=>[node.view_id,node.common.identity_id,
+  ...Object.values(node.overrides).map(row=>row?.view_id),...keyframeImages(node)].filter((id):id is string=>!!id);
+
+/** Set the middle and end pictures. A motion that gets its first end picture stops elsewhere, so it no longer loops. */
+export function withKeyframes(node:ActionNode,keyframes:Keyframes):ActionNode {
+  const {keyframes:old,...rest}=node;
+  const result:ActionNode=keyframes.middle.length||keyframes.end?{...rest,keyframes}:rest;
+  return keyframes.end&&!old?.end?{...result,loop:false}:result;
+}
+
+/** Pictures this motion uses instead of the project's. Middle and end pictures have no counterpart there. */
 export function ownReferences(node:ActionNode):string[] {
   return [...new Set([node.view_id,node.use_identity?node.common.identity_id:'',
     ...Object.values(node.overrides).map(row=>row?.view_id)].filter((id):id is string=>!!id))];
@@ -68,7 +81,10 @@ export const isSmall=(height:number,standard:number)=>height<.95*standard;
 export function firstFrame(project:Pick<Project,'images'|'masters'|'figure_sizes'>,node:ActionNode) {
   const directional=isDirectionalMotion(node.common.action);
   const square=Math.min(node.common.width,node.common.height);
-  const views=(Object.keys(project.masters) as Direction[]).flatMap(direction=>{
+  // A special motion may start from its own picture in a direction the project has none for.
+  const shown=[...Object.keys(project.masters) as Direction[],
+    ...!directional&&node.view_id?node.directions.filter(d=>!project.masters[d]):[]];
+  const views=shown.flatMap(direction=>{
     const pin=directional?node.overrides[direction]?.view_id:node.directions.includes(direction)?node.view_id:'';
     const image=(pin&&project.images.find(row=>row.id===pin))||directionImage(project,direction);
     const size=image&&project.figure_sizes[image.id];
@@ -82,7 +98,8 @@ export function firstFrame(project:Pick<Project,'images'|'masters'|'figure_sizes
     small:kept.filter(({size})=>isSmall(size[1],standard)).map(({direction})=>direction)};
 }
 
-/** Drop the motion's own pictures (only those in `images`, when given), so it uses the project's again. */
+/** Drop the motion's own pictures (only those in `images`, when given), so it uses the project's again.
+ *  Middle and end pictures stay: the project has nothing to put in their place. */
 export function followProject(node:ActionNode,images?:string[]):ActionNode {
   const drop=(id?:string)=>!!id&&(!images||images.includes(id));
   const overrides:ActionNode['overrides']={};

@@ -20,7 +20,7 @@ rift-frame project new ./hero --name Hero --motions original
 rift-frame image import front.png --role direction --direction S --fix
 rift-frame action add idle-breathe --name Idle --directions S --seed 7
 rift-frame generate Idle                       # 生成并自动抠图、加工
-rift-frame clip sheet <版本 id> --out sheet.png  # 逐帧拼图，用来验收
+rift-frame clip sheet <版本 id> --out sheet.png  # 逐帧拼图，用来验收；给 2–4 个 id 则每个版本一行，用来对比
 rift-frame export run ./out --zip
 ```
 

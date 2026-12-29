@@ -171,7 +171,8 @@ def assess(image, role, square=768):
     if sides:
         issues.append(dict(code="touchesEdge", severity="warn", values={"sides": sides}))
     fill = (x1 - x0) * (y1 - y0) / (width * height)
-    if fill < MIN_FILL:
+    # A motion's own pictures may be drawn on one sheet and are then placed by where they stand on it, so margins stay.
+    if fill < MIN_FILL and role not in ("motion-reference", "keyframe"):
         issues.append(dict(code="margin", severity="fixable", values={"percent": round(100 * (1 - fill))}))
         fixes.append("crop")
     figure = y1 - y0

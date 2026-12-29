@@ -41,6 +41,11 @@ def add_settings(q):
     switch(q, "use-identity", "Send the character design along")
     q.add_argument("--identity", metavar="IMAGE", help="Another design image for this motion; `project` for the project's")
     q.add_argument("--view", metavar="IMAGE", help="Another start image; `default` for the direction's own")
+    q.add_argument("--middle", metavar="IMAGE[@PERCENT]", action="append",
+                   help="A picture the motion passes through, with its moment in percent of the clip (default: evenly "
+                   "spaced). Repeat in order; replaces the earlier middle pictures. Not for walk and run")
+    q.add_argument("--end", metavar="IMAGE", help="The picture the motion ends in; `none` to remove it. Not for walk and run")
+    q.add_argument("--clear-keyframes", action="store_true", help="Remove the middle and end pictures")
     q.add_argument("--prompt", metavar="PART=TEXT", type=pair, action="append",
                    help=f"Set one prompt part ({', '.join(prompts.FIELDS)}; {prompts.DIRECTION_DETAIL} with --direction). "
                    "TEXT may be @file or - for stdin. Repeatable")
@@ -75,6 +80,28 @@ def motion_source(args, session, node):
         except ValueError:
             pass  # Too short: generating says so, and the interval can still be changed.
     return ops.with_motion_source(node, source, limit)
+
+
+def middle_picture(session, text):
+    name, mark, at = text.rpartition("@")
+    if mark and at.isascii() and at.isdecimal():
+        if not 1 <= int(at) <= 99:
+            raise ValueError("A middle picture sits at 1 to 99 percent of the clip")
+        return {"image": session.image(name)["id"], "at": int(at)}
+    return {"image": session.image(text)["id"], "at": None}
+
+
+def set_keyframes(args, session, node):
+    old = {} if args.clear_keyframes else node.get("keyframes") or {}
+    value = {"middle": old.get("middle", []), "end": old.get("end", "")}
+    if args.middle:
+        value["middle"] = [middle_picture(session, text) for text in args.middle]
+    if args.end is not None:
+        value["end"] = "" if args.end == "none" else session.image(args.end)["id"]
+    node = ops.with_keyframes(node, value)
+    if args.loop is not None:
+        node["loop"] = args.loop
+    return node
 
 
 def configure(args, session, node):
@@ -122,6 +149,10 @@ def configure(args, session, node):
     for direction in node["directions"] or ["S"]:
         rules.draft({**common, **node["overrides"].get(direction, {}), "direction": direction})
     node["common"] = common
+    if args.middle or args.end is not None or args.clear_keyframes:
+        if directional:
+            raise ValueError("Walk and run have no middle or end pictures")
+        node = set_keyframes(args, session, node)
     if any(value is not None for value in (args.motion_source, args.ref, args.strength, args.clean)):
         node = motion_source(args, session, node)
         if args.frames is not None:
@@ -140,13 +171,13 @@ def templates(args, session):
 
 
 def added(session, node, *, copied_from=None):
-    ops.require_room(session.project, ops.workspace(session.project))
+    ops.require_room(session.project, ops.workspace(session.project), node["common"]["action"])
     session.edit(lambda draft: ops.add_action(draft, node, copied_from=copied_from))
     return view.action(session, session.action(node["id"]))
 
 
 def add(args, session):
-    ops.require_room(session.project, ops.workspace(session.project))
+    ops.require_room(session.project, ops.workspace(session.project), args.kind)
     template = None
     if args.template:
         template = session.find(session.state["action_templates"], args.template, "motion template", names=())
@@ -191,7 +222,6 @@ def remove(args, session):
 def from_recipe(args, session):
     if bool(args.task) == bool(args.clip):
         raise ValueError("Give either --task or --clip")
-    ops.require_room(session.project, ops.workspace(session.project))
     # Generated clips keep their task's id; bundled and shared clips carry their recipe themselves.
     clip = session.source(args.clip) if args.clip else None
     if clip and any(row["id"] == clip["id"] and row["kind"] == "h3" for row in session.project["jobs"]):

@@ -182,8 +182,10 @@ def motion_parts(action, direction, *, layers=(), default_direction_detail=True)
 
 
 def motion_prompt(action, direction, background, *, frames, anchor_end, with_identity, notes="", parts=None,
-                  motion_video=False):
-    """Write a new take from the actual reference roles, not from archived text."""
+                  motion_video=False, middle=(), own_end=False):
+    """Write a new take from the actual reference roles, not from archived text.
+
+    `middle` lists the frames pinned to a picture between the ends; `own_end` means the last frame has its own picture."""
     structured = parts is not None
     if parts is None:
         # Historical notes replaced the entire motion, including stock
@@ -202,9 +204,15 @@ def motion_prompt(action, direction, background, *, frames, anchor_end, with_ide
     framing = (f"固定全身镜头，保持{DIRECTION_TEXT[direction]}。"
                "全身与随动作摆动的附属物留在画面内，角色大小及脚底基准保持稳定。"
                f"从首帧到末帧，背景始终是均匀的 {background.upper()} 纯色。")
+    if middle:
+        # H3 gets these pictures pinned in time, not as numbered references, so the text can only name the moments.
+        moments = "、".join(f"{frame / NATIVE_FPS:.2f}" for frame in middle)
+        motion += f"\n\n动作在第 {moments} 秒依次经过给定的关键姿势，前后连贯过渡，不停顿、不跳变。"
     if not with_identity:
         first = "Picture 1" if anchor_end else "<Picture 1>"
         ending = "末段随着动作自然接回 Picture 2 的姿势和构图。" if anchor_end else ""
+        if own_end:
+            ending = "末段随着动作自然过渡到 Picture 2 的姿势和构图，并在末帧到达。"
         subject_text = subject + "\n\n" if subject else ""
         shot = f"从 {first} 的{character}和姿势开始。{keep}。{framing}\n\n{subject_text}{motion}"
         if ending:
@@ -214,6 +222,14 @@ def motion_prompt(action, direction, background, *, frames, anchor_end, with_ide
     endpoints = "首帧和末帧" if anchor_end else "首帧"
     role = "首尾沿用同一参考姿势和构图。" if anchor_end else "首帧沿用参考姿势和构图。"
     ending = "末段随着动作自然接回 <Picture 1> 的姿势。" if anchor_end else ""
+    first_line = f"<Picture 1> 是 [Shot 1] 的{endpoints}参考。"
+    first_scope = "first and last frames" if anchor_end else "first frame"
+    last_line = ""
+    if own_end:
+        first_line = "<Picture 1> 是 [Shot 1] 的首帧参考。<Picture 3> 是同一角色在 [Shot 1] 末帧的姿势参考。"
+        role, first_scope = "首帧沿用参考姿势和构图。", "first frame"
+        ending = "末段随着动作自然过渡到 <Picture 3> 的姿势，并在末帧到达。"
+        last_line = "<Picture 3> ([Shot 1] last frame): fully_preserved - 末帧沿用参考姿势和构图。\n"
     description = (f"原生像素画风，画面色块和描边稳定。\n\n"
                    f"[Shot 1] {framing}<Subject 1> 从 <Picture 1> 的姿势开始。\n\n{motion}")
     if ending:
@@ -222,11 +238,11 @@ def motion_prompt(action, direction, background, *, frames, anchor_end, with_ide
         f"subject_definitions:\n<Subject 1> 是 <Picture 1> 中的{character}。画风、比例和朝向以 <Picture 1> 为准。"
         "<Picture 2> 仅用于核对同一角色的身份和服装。\n"
         + (VIDEO_REFERENCE if motion_video else "")
-        + f"<Picture 1> 是 [Shot 1] 的{endpoints}参考。"
+        + first_line
         + (f"\n{subject}" if subject else "") + "\n\n"
         f"summary:\n[keyframe completion + reference generation] <Subject 1> 在固定镜头中{summary}。\n\n"
         f"retention_analysis:\n<Subject 1> (appears in [Shot 1]): fully_preserved - {keep}。\n"
-        f"<Picture 1> ([Shot 1] {'first and last frames' if anchor_end else 'first frame'}): fully_preserved - {role}\n\n"
+        f"<Picture 1> ([Shot 1] {first_scope}): fully_preserved - {role}\n{last_line}\n"
         f"detailed_description:\n{description}\n\n"
         f"overall_soundscape:\n{sound}\n\nnon_diegetic_music:\n{music}"
     )

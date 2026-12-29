@@ -81,7 +81,10 @@ export function pixelBlocker(settings:PixelSettings, state:State, current?:Sourc
 }
 
 export function referenceStep(project:Project):Step {
-  if(Object.keys(project.masters).length)return {status:'done'};
+  const actions=project.action_nodes;
+  // Special motions with start pictures of their own do not need the direction images.
+  if(Object.keys(project.masters).length||actions?.length&&actions.every(action=>!isDirectionalMotion(action.common.action)&&!!action.view_id))
+    return {status:'done'};
   // Imported clips are finished without references; then references only matter for generating new motions, so a card
   // that can run now goes first.
   return project.sources.length?{status:'todo',reason:{key:'guide.referencesForMotion'}}:{status:'todo'};
@@ -89,7 +92,8 @@ export function referenceStep(project:Project):Step {
 
 /** A motion card is done once every chosen direction has a raw clip from it. */
 export function motionStep(action:ActionNode, project:Project, state:State, global:PromptLayer, sources:Source[], reference:string):Step {
-  if(!Object.keys(project.masters).length&&!sources.length)return {status:'waiting',waitingFor:reference};
+  // A special motion with a start picture of its own does not wait for the direction images.
+  if(!Object.keys(project.masters).length&&!sources.length&&(isDirectionalMotion(action.common.action)||!action.view_id))return {status:'waiting',waitingFor:reference};
   const jobs=project.jobs.filter(job=>job.kind==='h3'&&job.action_id===action.id);
   const active=jobs.filter(taskActive);
   if(active.length)return running(active);

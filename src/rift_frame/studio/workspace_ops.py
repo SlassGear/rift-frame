@@ -7,6 +7,7 @@ side changes alone. Everything takes and returns plain project-state values, as 
 import copy
 import re
 
+from . import keyframes
 from .messages import Notice
 from .pixels import DEFAULT_SIZES, SIZES
 from .project import uid
@@ -182,8 +183,9 @@ def ready_directions(project):
     return [d for d in DIRECTIONS if project["masters"].get(d)]
 
 
-def require_room(project, draft):
-    if not ready_directions(project):
+def require_room(project, draft, kind=None):
+    # Special motions can bring their own start picture; walk and run need the project's directions.
+    if kind in (None, *DIRECTIONAL) and not ready_directions(project):
         raise Notice("board.needReference", "Import a direction image before adding a motion")
     if len(draft["action_nodes"]) >= MAX_ACTIONS:
         raise Notice("board.motionLimit", "A project holds at most 32 motions", {"max": MAX_ACTIONS})
@@ -199,7 +201,7 @@ def new_action(project, defaults, kind, *, locale="en", template=None, source=No
     if source and source["kind"] == "skeleton":
         common["anchor_end"] = False
     node = {"id": id or uid(), "name": template["name"][locale] if template else names[kind],
-            "directions": ready if kind in DIRECTIONAL else [preferred if preferred in ready else ready[0]],
+            "directions": ready if kind in DIRECTIONAL else [preferred if preferred in ready or not ready else ready[0]],
             "common": common, "loop": template.get("loop", True) if template else True, "use_identity": True,
             "view_id": "", "prompt_layer": template["prompt_layer"] if template else {}, "overrides": {}}
     if source:
@@ -245,6 +247,8 @@ def action_from_recipe(recipe, *, id=None):
     node = {"id": id or uid(), "name": recipe["name"], "directions": [direction], "common": common,
             "loop": recipe["loop"], "use_identity": recipe["use_identity"], "view_id": "" if directional else view_id,
             "prompt_layer": recipe["prompt_layer"], "overrides": {direction: delta} if directional else {}}
+    if recipe.get("keyframes"):
+        node["keyframes"] = recipe["keyframes"]
     if recipe["legacy_prompt"]:
         node["legacy_prompt"] = recipe["legacy_prompt"]
     if recipe["legacy_full_body"]:
@@ -253,10 +257,19 @@ def action_from_recipe(recipe, *, id=None):
 
 
 def own_references(node):
-    """Pictures this motion uses instead of the project's."""
+    """Pictures this motion uses instead of the project's. Middle and end pictures have no counterpart there."""
     pins = [node["view_id"], node["common"]["identity_id"] if node["use_identity"] else "",
             *(row.get("view_id") for row in node["overrides"].values())]
     return list(dict.fromkeys(id for id in pins if id))
+
+
+def with_keyframes(node, value):
+    """Set the middle and end pictures. A motion that gets its first end picture stops elsewhere, so it no longer loops."""
+    had = (node.get("keyframes") or {}).get("end")
+    result = {k: v for k, v in node.items() if k != "keyframes"}
+    if value["middle"] or value["end"]:
+        result["keyframes"] = value
+    return {**result, "loop": False} if value["end"] and not had else result
 
 
 def with_motion_source(node, source, limit=None):

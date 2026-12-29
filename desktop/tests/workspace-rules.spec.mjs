@@ -23,6 +23,8 @@ const run={
   addAction:(d,node,from)=>action.addAction(d,node,from??undefined),
   dropAction:action.dropAction,
   actionFromRecipe:action.actionFromRecipe,
+  withKeyframes:action.withKeyframes,
+  middleFrames:canvas.middleFrames,
   ownReferences:action.ownReferences,
   firstFrame:action.firstFrame,
   followProject:(node,images)=>action.followProject(node,images??undefined),

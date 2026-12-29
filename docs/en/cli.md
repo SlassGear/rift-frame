@@ -20,7 +20,7 @@ rift-frame project new ./hero --name Hero --motions original
 rift-frame image import front.png --role direction --direction S --fix
 rift-frame action add idle-breathe --name Idle --directions S --seed 7
 rift-frame generate Idle                         # Generate, auto-matte, and process pixels
-rift-frame clip sheet <version-id> --out sheet.png  # Build a frame contact sheet for review
+rift-frame clip sheet <version-id> --out sheet.png  # Build a frame contact sheet for review; 2–4 ids give one row per version to compare
 rift-frame export run ./out --zip
 ```
 
