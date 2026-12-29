@@ -2876,7 +2876,7 @@ test('a special motion starts, passes and ends in pictures of its own',async({},
     await expect(motion.getByTestId('keyframe-strip')).toBeVisible();
     expect(await node()).not.toHaveProperty('keyframes');
   } finally {
-    await app?.close();
+    await cleanupDesktop(app);
     await rm(root,{recursive:true,force:true,maxRetries:3});
   }
 });
@@ -2946,7 +2946,7 @@ test('versions play side by side by the clock and one of them can be used at onc
     await page.getByRole('button',{name:'Save Project',exact:true}).click();
     await expect.poll(async()=>(await state(page)).project.canvas_draft).toMatchObject({export_ids:[long.id],inputs:{[raw.id]:matted[0]}});
   } finally {
-    await app?.close();
+    await cleanupDesktop(app);
     await rm(root,{recursive:true,force:true,maxRetries:3});
   }
 });
