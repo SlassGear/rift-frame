@@ -39,7 +39,7 @@
 1. 制作 Windows 离线文件夹：
 
    ```bash
-   python desktop/release.py offline --models <上一版离线包>/rift-frame-offline/models --output ~/rift-frame-offline-<版本>-windows
+   python desktop/release.py offline --models <上一版离线包>/rift-frame-offline/models --output ~/offline-bundles/rift-frame/<版本>/rift-frame-offline-<版本>-windows
    ```
 
    脚本下载安装包和 `components.json` 里的全部内容，`--models` 里已有的权重用硬链接，不重复占空间，但会完整读一遍校验。中断后用同一个 `--output` 重跑会接着做。结尾打印的文件数和字节数用来核对上传。
