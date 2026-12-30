@@ -2435,7 +2435,8 @@ test('a library case has both library actions and can export a local template sh
 });
 
 test('the case library filters by theme and motion, and keeps saved and imported cases apart',async({},testInfo)=>{
-  const root=await mkdtemp(path.join(tmpdir(),'h3-cases-'));
+  // The app names folders by their long path; the temporary folder of a Windows runner is a short one.
+  const root=await realpath(await mkdtemp(path.join(tmpdir(),'h3-cases-')));
   const profile=path.join(root,'profile'), first=path.join(root,'first'), second=path.join(root,'second'), output=path.join(root,'out');
   await Promise.all([preset(profile),mkdir(first),mkdir(second),mkdir(output)]);
   // The site's filters, as the last online check left them.
