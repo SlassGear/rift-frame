@@ -177,7 +177,7 @@ class KeyframeTests(unittest.TestCase):
         keys = self.keys((middle, None), end=end)
         attempt, frozen = self.frozen(self.take(keyframes=keys))
         runtime.equivalent_graph(attempt, self.take(keyframes=keys), frozen)
-        graph = json.loads((attempt / "workflow.api.json").read_text())
+        graph = json.loads((attempt / "workflow.api.json").read_text("utf-8"))
 
         def loaded(link):
             return graph[graph[link[0]]["inputs"]["images"][0]]["inputs"]["image"]
@@ -191,7 +191,7 @@ class KeyframeTests(unittest.TestCase):
         spec = self.take(keyframes=keys)
         attempt, frozen = self.frozen(spec, "sheet")
         runtime.equivalent_graph(attempt, spec, frozen)
-        graph = json.loads((attempt / "workflow.api.json").read_text())
+        graph = json.loads((attempt / "workflow.api.json").read_text("utf-8"))
         self.assertEqual(loaded(graph["6"]["inputs"]["ref_images.ref_image_2"]), "end-input.png")
         self.assertEqual(guides(), {0: "master.png", 28: "028-input.png", 55: "end-input.png"})
 
