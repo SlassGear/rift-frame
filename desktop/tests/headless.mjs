@@ -2,7 +2,7 @@
 // On Linux the suite always runs inside Xvfb; Electron is forced to X11 there (see launch() in the spec),
 // otherwise a Wayland session would put the windows on the real screen.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -28,6 +28,11 @@ let home;
 if (!env.RIFT_FRAME_TEST_HOME) {
   home = mkdtempSync(path.join(tmpdir(), 'rift-frame-e2e-'));
   Object.assign(env, {RIFT_FRAME_TEST_HOME: home, HOME: home, USERPROFILE: home, SLASSGEAR_HOME: path.join(home, 'slassgear')});
+  if (process.platform === 'win32') {
+    // Windows derives these folders from USERPROFILE and never makes them; without them Electron ends in an error dialog.
+    Object.assign(env, {APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local')});
+    for (const folder of [env.APPDATA, env.LOCALAPPDATA]) mkdirSync(folder, {recursive: true});
+  }
 }
 
 let result;

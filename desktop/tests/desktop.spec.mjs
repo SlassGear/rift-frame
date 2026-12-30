@@ -2095,7 +2095,10 @@ test('optional models of an earlier version are waited for as well, and a chosen
     await preset(profile);
     await placeWeights(models);
     app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:''});
-    expect(await kit(await app.firstWindow(),'locations.set',{kind:'models',path:models,keep:false})).toMatchObject({result:{}});
+    const first=await app.firstWindow();
+    // The model folder cannot change while H3 is being checked, right after the start.
+    await expect(first.locator('.h3-status')).toHaveAttribute('data-phase','blocked');
+    expect(await kit(first,'locations.set',{kind:'models',path:models,keep:false})).toMatchObject({result:{}});
     await cleanupDesktop(app);
     app=undefined;
     await writeFile(path.join(workshop,'models.json'),JSON.stringify({root:old,selected_root:old,reference_files:{[chosen]:file}}));
