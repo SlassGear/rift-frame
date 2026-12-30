@@ -20,7 +20,7 @@ python3.12 -m venv .venv
 .venv/bin/rift-frame download-models
 ```
 
-下载使用随包 `data/models.lock.json` 的固定 revision、文件大小与 SHA-256。先写 `.part`，验证后才改为正式文件。已存在但校验失败的文件不会被覆盖；网络中断时保留 `.part`，检查后将其移到备份位置再重跑。不会盲目反复下载大文件。
+下载由 [kakunouko](https://github.com/SlassGear/kakunouko/releases) 程序完成：先运行 `python desktop/package.py kit`，或把它放进 PATH。文件大小与 SHA-256 固定在随包的 `data/components.json`，验证后才改为正式文件。已存在但校验失败的文件不会被覆盖；网络中断后重跑会续传。
 
 默认公共模型目录为 `~/Models/shared`，也可用 `--models-dir /absolute/path` 指定。H3 权重按 `diffusion_models/`、`text_encoders/`、`vae/` 分类，ToonOut 保存为 `toonout/toonout.pth`。与 Asset Workbench 共用目录时，已有且通过 SHA-256 校验的文件直接复用，无需 overrides 或再次下载。Asset Workbench 的机器配置 `~/.config/asset-workbench/models.yaml` 可设置 `root: /home/用户名/Models/shared`。
 

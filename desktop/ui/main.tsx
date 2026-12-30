@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {BookmarkPlusIcon, ChevronDownIcon, FileArchiveIcon, FolderOpenIcon, PackageIcon, PlusIcon, SaveIcon, Settings2Icon, XIcon} from 'lucide-react';
+import {UpdateNotice} from '@slassgear/libkakunouko-react';
 import {Alert, AlertDescription, AlertTitle} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
@@ -14,6 +15,7 @@ import {Language, translate, useI18n, type Issue, type Preferences} from './i18n
 import {IssueText} from './issue';
 import {TaskCounter} from './queue';
 import {H3Status, Settings} from './settings';
+import {useAppUpdates} from './environment';
 import {formatBytes} from './setup-guide';
 import {Workbench} from './workbench';
 import {StartCards} from './onboarding';
@@ -85,7 +87,9 @@ function App({preferences,updatePreferences,preferenceError,dismissPreferenceErr
 }) {
   const {t,locale}=useI18n();
   const [state,setState]=useState<State>();
-  const releaseCheck=useUpdateCheck(preferences.updateCheck);
+  const appUpdates=useAppUpdates();
+  // The website is asked only while the app cannot update itself.
+  const releaseCheck=useUpdateCheck(appUpdates===undefined?undefined:!appUpdates&&preferences.updateCheck);
   const [notice,setNotice]=useState<Feedback>();
   const [busy,setBusy]=useState(false);
   const [closing,setClosing]=useState(false);
@@ -99,7 +103,7 @@ function App({preferences,updatePreferences,preferenceError,dismissPreferenceErr
   const libraryFlight=useRef(false);
   const [settingsSection,setSettingsSection]=useState<'appearance'|'h3'>();
   const [aboutOpen,setAboutOpen]=useState(false);
-  const [pendingBackground,setPendingBackground]=useState({setup:false,matting:false,cadence:false});
+  const [pendingBackground,setPendingBackground]=useState({matting:false,cadence:false});
   const activeBackground=useRef(pendingBackground);
   const currentCommand=useRef(false);
   const epoch=useRef(0);
@@ -136,7 +140,7 @@ function App({preferences,updatePreferences,preferenceError,dismissPreferenceErr
 
   const run:Invoke=async(method,params={},options={})=>{
     const silent=method==='project.position';
-    const setupControl=['models.select','runtime.select','runtime.auto','h3.check','engine.select'].includes(method);
+    const setupControl=['runtime.select','runtime.auto','h3.check','engine.select'].includes(method);
     const failed=(issue:Issue)=>{
       if(options.raise)throw issue;
       if(issue.key==='exit.wait')return;
@@ -181,11 +185,10 @@ function App({preferences,updatePreferences,preferenceError,dismissPreferenceErr
     finally{if(!silent){currentCommand.current=false;setBusy(false);}}
   };
 
-  // Setup can run for hours. It must not hold the command lock, or state polling (progress) and Cancel stop working.
+  // These can take long. They must not hold the command lock, or state polling (progress) and Cancel stop working.
   const background:Invoke=async(method,params={})=>{
     if(closing)return;
-    const preparesH3=method==='bundle.install'||method==='h3.prepare'||method==='pack.install'||method==='tela.install';
-    const pendingKind=preparesH3?'setup':method==='matting.update'?'matting':method==='cadence.update'?'cadence':undefined;
+    const pendingKind=method==='matting.update'?'matting':method==='cadence.update'?'cadence':undefined;
     if(pendingKind&&activeBackground.current[pendingKind])return;
     const markPending=(active:boolean)=>{
       if(!pendingKind)return;
@@ -193,22 +196,17 @@ function App({preferences,updatePreferences,preferenceError,dismissPreferenceErr
       setPendingBackground(activeBackground.current);
     };
     markPending(true);
-    const scope=pendingKind??(method==='bundle.inspect'||method==='setup.sources'?'setup':
-      method.startsWith('library.')?'library':undefined);
+    const scope=pendingKind??(method.startsWith('library.')?'library':undefined);
     setNotice(previous=>previous?.scope===scope?undefined:previous);
     // Settings and the page banner share the same feedback, including dismissal.
     const report=(feedback:SetupNotice)=>setNotice({...feedback,scope});
     try {
       const response=await window.studio.call<unknown>(method,{locale,...params});
       if(!response.ok){
-        if(response.issue.key!=='exit.wait')report({error:!['setup.cancelled','library.cancelled'].includes(response.issue.key),issue:response.issue});
+        if(response.issue.key!=='exit.wait')report({error:response.issue.key!=='library.cancelled',issue:response.issue});
         return;
       }
       const value=response.result;
-      if(preparesH3){
-        const warning=method==='bundle.install'?(value as {warning?:Issue}|null)?.warning:undefined;
-        report({error:false,issue:{key:method==='bundle.install'?'bundle.imported':'setup.resourcesPrepared'},warning});
-      }
       if(method==='sprites.export'&&value&&typeof value==='object'){
         const {folder,zip}=value as {folder:string;zip:string|null};
         setNotice({error:false,issue:{key:'shell.saved',values:{path:zip??folder}},reveal:zip??folder});
@@ -224,7 +222,7 @@ function App({preferences,updatePreferences,preferenceError,dismissPreferenceErr
     finally{
       // A background reply can contain a snapshot taken before the latest poll.
       // Only a fresh state read may update the renderer after these commands.
-      if(method!=='bundle.inspect')await refresh();
+      await refresh();
       markPending(false);
     }
   };
@@ -326,16 +324,17 @@ function App({preferences,updatePreferences,preferenceError,dismissPreferenceErr
           </DropdownMenuContent>
         </DropdownMenu>}
         {project&&<TaskCounter project={project} open={tasks} toggle={toggleTasks}/>}
-        <H3Status state={state} setupPending={pendingBackground.setup} onOpen={openH3Settings}/>
+        <H3Status state={state} onOpen={openH3Settings}/>
         <Settings preferences={preferences} setPreferences={updatePreferences} state={state} run={run} background={background}
           setupNotice={notice?.scope==='setup'?notice:undefined} toolIssues={{matting:notice?.scope==='matting'?notice.issue:undefined,
             cadence:notice?.scope==='cadence'?notice.issue:undefined}}
-          setupPending={pendingBackground.setup} toolPending={pendingBackground}
-          section={settingsSection} onSectionChange={setSettingsSection} update={releaseCheck}
+          warn={issue=>setNotice({error:true,issue,scope:'setup'})} toolPending={pendingBackground}
+          section={settingsSection} onSectionChange={setSettingsSection} update={releaseCheck} appUpdates={appUpdates}
           trigger={<Button variant="outline" size="sm"><Settings2Icon/>{t('shell.settings')}</Button>}/>
       </nav>
     </header>
-    <UpdateBanner info={releaseCheck.info} skipped={preferences.skippedUpdate} onSkip={skippedUpdate=>updatePreferences({skippedUpdate})}/>
+    {appUpdates&&<UpdateNotice updates={appUpdates} locale={locale}/>}
+    {appUpdates===null&&<UpdateBanner info={releaseCheck.info} skipped={preferences.skippedUpdate} onSkip={skippedUpdate=>updatePreferences({skippedUpdate})}/>}
     {alert&&<Alert className="banner" variant={alert.error?'destructive':'default'} role={alert.error?'alert':'status'}>
       <AlertTitle>{Array.isArray(alert.issue.values?.colors)?<IssueText issue={alert.issue} className="issue-title"/>:translate(t,alert.issue)}</AlertTitle>
       {(alert.warning||alert.issue.detail)&&<AlertDescription>

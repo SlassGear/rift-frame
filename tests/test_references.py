@@ -7,6 +7,7 @@ from unittest import mock
 
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame.studio import presets, project, references, shares, workspace_ops as ops
 from rift_frame.studio.messages import Notice
 from rift_frame.studio.worker import Studio

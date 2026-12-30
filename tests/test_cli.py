@@ -13,6 +13,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame.studio import client, home_lock, project, resources, status
 from rift_frame.studio.cli import base, session as sessions, system
 from rift_frame.studio.messages import Notice
@@ -39,8 +40,6 @@ class CliCase(unittest.TestCase):
     def fresh(cls, name):
         home = cls.root / name
         home.mkdir()
-        # Never find or start the developer's own H3 service.
-        (home / "models.json").write_text(json.dumps({"root": str(home / "no-models")}))
         return home
 
     @classmethod
@@ -419,7 +418,7 @@ class Installations(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "app/source").mkdir(parents=True)
-            (root / "app/runtime-pin.txt").write_text("x")
+            (root / "app/skills").mkdir()
             found = resources.locate(root / "app/source")
             self.assertEqual((found.kind, found.skills), ("desktop", root / "app/skills"))
             found = resources.locate(root / "venv/lib/site-packages", root / "venv")

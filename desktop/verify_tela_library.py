@@ -1,9 +1,9 @@
-"""Release check: our tela library for RTX 20-series cards replaces the one in the official package.
+"""Release check: our tela library for RTX 20-series cards works with the rest of the official package.
 
     python desktop/verify_tela_library.py <official tela archive> <libtela.so or tela.dll>
 
-Needs no GPU. The library may only depend on what the official one does, and must load from inside that package with
-the ABI and structures Studio uses.
+Needs no GPU. The library may only depend on what the official one does, and must load from a folder of its own with
+the CUDA libraries of that package and with the ABI and structures Studio uses.
 """
 from pathlib import Path
 import re
@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from rift_frame.studio import install, tela
+from rift_frame.studio import tela
 
 
 def dependencies(library):
@@ -29,7 +29,7 @@ def dependencies(library):
 def main(archive, library):
     with tempfile.TemporaryDirectory(prefix="tela-rtx20-", ignore_cleanup_errors=True) as folder:
         root = Path(folder)
-        install.unpack(Path(archive), root, root, lambda: False)
+        shutil.unpack_archive(archive, root)
         entries = list(root.iterdir())
         if len(entries) == 1 and entries[0].is_dir():
             root = entries[0]
@@ -39,11 +39,11 @@ def main(archive, library):
         extra = {row for row in ours - official if not (isinstance(row, tuple) and row[1] <= limit)}
         if extra:
             raise SystemExit(f"The library needs more than the official one: {sorted(map(str, extra))}")
-        shutil.copyfile(library, target)
         # A child process, because Windows cannot delete a loaded DLL.
         subprocess.run([sys.executable, "-c", "import sys; from rift_frame.studio import tela; "
-                        "print('ABI', tela.load(sys.argv[1]).tela_abi_version())", str(root)], check=True)
-    print("The library loads inside", Path(archive).name)
+                        "print('ABI', tela.load(sys.argv[1], sys.argv[2]).tela_abi_version())", str(root),
+                        str(Path(library).resolve())], check=True)
+    print("The library loads with", Path(archive).name)
 
 
 if __name__ == "__main__":

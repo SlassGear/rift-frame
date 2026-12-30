@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 import zipfile
 
+import support  # noqa: F401
 from rift_frame.studio import web_tools
 from rift_frame.studio.messages import Notice
 

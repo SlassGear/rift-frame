@@ -6,10 +6,11 @@ import re
 import tomllib
 import unittest
 
+import support  # noqa: F401
 import rift_frame
 from rift_frame import cli
 from rift_frame.studio import cli_parity, install, postprocess
-from rift_frame.studio.cli_parity import DESKTOP, WORKER, CliCommand, GuiOnly
+from rift_frame.studio.cli_parity import DESKTOP, KIT, WORKER, CliCommand, GuiOnly
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -72,6 +73,13 @@ class ParityTests(unittest.TestCase):
                     if not argument.startswith("="):
                         self.assertIn(argument, known, f"{method}.{name}")
 
+    def test_everything_the_models_page_asks_of_kakunouko_has_a_command(self):
+        main = (REPO / "desktop/main.cjs").read_text(encoding="utf-8")
+        asked = set(re.findall(r"'([^']+)'", re.search(r"const KIT_OPS = new Set\(\[(.*?)\]\)", main, re.S)[1]))
+        self.assertEqual(sorted(asked ^ set(KIT)), [])
+        for path in KIT.values():
+            self.assertIn(path, ALL)
+
     def test_development_refuses_what_the_command_line_does_not_know(self):
         cli_parity.check_request("project.open", {"path": "/x", "project": "r", "locale": "en"})
         with self.assertRaisesRegex(ValueError, "sent surprise"):
@@ -79,7 +87,7 @@ class ParityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not listed"):
             cli_parity.check_request("project.invented", {})
         main = (REPO / "desktop/main.cjs").read_text(encoding="utf-8")
-        self.assertRegex(main, r"else \{\s+args\.push\('--dev-root', repo\);[^}]*'--strict-params'")
+        self.assertRegex(main, r"if \(!app\.isPackaged\) \{\s+args\.push\('--dev-root', repo\);[^}]*'--strict-params'")
 
 
 class HelpTests(unittest.TestCase):
@@ -106,6 +114,11 @@ class HelpTests(unittest.TestCase):
 
     def test_the_standalone_commands_are_still_there(self):
         self.assertLessEqual(STANDALONE, set(ALL))
+
+    def test_rift_frame_is_the_only_command(self):
+        self.assertEqual(cli.parser().prog, "rift-frame")
+        scripts = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
+        self.assertEqual(scripts, {"rift-frame": "rift_frame.cli:main"})
 
     def test_the_version_is_the_release(self):
         project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]

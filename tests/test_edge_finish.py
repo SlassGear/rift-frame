@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 import numpy as np
 
+import support  # noqa: F401
 from rift_frame import core, workflow
 from rift_frame.studio import edge_worker, pixels, worker
 from rift_frame.studio.aw import dark_edges

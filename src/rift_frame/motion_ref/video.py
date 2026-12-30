@@ -1,6 +1,6 @@
 """Read reference clips with the ffprobe and ffmpeg programs; no video library is loaded into this process.
 
-`tools` is the (ffprobe, ffmpeg) pair from studio.h3_api.tools(): the LGPL build pinned in data/tela.lock.json,
+`tools` is the (ffprobe, ffmpeg) pair from studio.h3_api.tools(): the LGPL build pinned in data/components.json,
 or the ones on PATH in development. Display rotation is ignored everywhere, so boxes drawn on the preview fit
 the frames the poses are read from.
 """

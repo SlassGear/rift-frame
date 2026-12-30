@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame.studio import pixels, project
 from rift_frame.studio.worker import Studio
 

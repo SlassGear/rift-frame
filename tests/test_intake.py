@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+import support  # noqa: F401
 from rift_frame import core
 from rift_frame.studio import intake, project, worker
 

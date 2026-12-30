@@ -13,8 +13,10 @@ jobs:
       - run: python -m pip install .
       - name: Run installed package tests outside the source checkout
         run: |
-          cp tests/test_pipeline.py "$RUNNER_TEMP/test_pipeline.py"
-          cd "$RUNNER_TEMP"
-          python -I test_pipeline.py -q
+          mkdir "$RUNNER_TEMP/tests"
+          cp tests/test_pipeline.py tests/support.py "$RUNNER_TEMP/tests"
+          cd "$RUNNER_TEMP/tests"
+          # Not -I: the folder of the script holds only these two files, and the test imports the other one.
+          python -E -s test_pipeline.py -q
           python -I -c "import importlib.util; assert importlib.util.find_spec('asset_workbench') is None"
       - run: python -m pip wheel --no-deps . -w dist

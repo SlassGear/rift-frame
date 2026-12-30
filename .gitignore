@@ -14,6 +14,7 @@ desktop/node_modules/
 desktop/dist/
 desktop/release/
 desktop/resources/
+desktop/kit/
 desktop/test-results/
 desktop/playwright-report/
 desktop/rift-frame-pack-*/

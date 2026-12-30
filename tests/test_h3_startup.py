@@ -1,4 +1,3 @@
-import hashlib
 from pathlib import Path
 import tempfile
 import threading
@@ -6,8 +5,9 @@ import time
 import unittest
 from unittest import mock
 
+import support
 from rift_frame import core
-from rift_frame.studio import bundle, h3_api, install, project, runtime, worker
+from rift_frame.studio import components, h3_api, install, project, runtime, worker
 from rift_frame.studio.messages import Notice
 from rift_frame.studio.runtime_location import Layout
 
@@ -15,18 +15,14 @@ from rift_frame.studio.runtime_location import Layout
 REPO = Path(__file__).resolve().parents[1]
 
 
-class H3StartupTest(unittest.TestCase):
+class H3StartupTest(support.SmallComponents, unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.model_root = self.root / "models"
-        self.model_bytes = b"local H3 model fixture"
-        self.model_manifest = [dict(id="h3-model", subdir="weights", file="h3.bin", size=len(self.model_bytes),
-                                    sha256=hashlib.sha256(self.model_bytes).hexdigest())]
-        self.patch(install.setup, "model_root", return_value=self.model_root)
-        self.patch(install.setup, "models", return_value=self.model_manifest)
-        self.patch(install.urllib.request, "urlopen", side_effect=AssertionError("startup must stay offline"))
+        self.small_components(self.root, h3={"h3-model": "weights/h3.bin"})
+        self.model_root = self.shared_models
+        self.patch(core, "digest", side_effect=AssertionError("found weights must not be hashed here"))
         self.ensure = self.patch(runtime.Runtime, "ensure", return_value={})
         self.patch(runtime.Runtime, "running", return_value=True)
         self.checkout = self.root / "checkout"
@@ -38,18 +34,18 @@ class H3StartupTest(unittest.TestCase):
         return patcher.start()
 
     def write_weights(self, root, data=None):
-        model = root / "weights/h3.bin"
-        model.parent.mkdir(parents=True, exist_ok=True)
-        model.write_bytes(self.model_bytes if data is None else data)
+        self.weights(root, data=data)
 
     def offline_bundle(self):
+        """As version 0.14.1 made them: the weights below models, beside a list."""
         folder = self.root / "offline"
         self.write_weights(folder / "models")
-        path = folder / "rift-frame-offline-test.json"
-        core.write_json(path, {"schema": bundle.SCHEMA, "schema_version": 1, "models": [
-            {**row, "path": bundle.model_entry(row)} for row in self.model_manifest
-        ]})
+        path = folder / "rift-frame-offline-v0.14.1-linux-x64.json"
+        core.write_json(path, {"schema": "rift-frame-offline-bundle", "schema_version": 1, "models": []})
         return path
+
+    def choose_models(self, studio, folder):
+        studio.kit_call("locations.set", {"kind": "models", "path": str(folder), "keep": False})
 
     def write_runtime(self, folder):
         layout = Layout.packed(folder)
@@ -62,8 +58,7 @@ class H3StartupTest(unittest.TestCase):
         if development and runtime_available:
             self.write_runtime(self.checkout / ".runtime")
         studio = worker.Studio(self.profile, prepare_h3=True,
-                               checkout=self.checkout if development else None, dev_runtime=dev_runtime,
-                               manifest_sha256=None if development else "0" * 64)
+                               checkout=self.checkout if development else None, dev_runtime=dev_runtime)
         self.addCleanup(studio.close)
         return studio
 
@@ -86,9 +81,8 @@ class H3StartupTest(unittest.TestCase):
             time.sleep(.02)
         self.fail(f"Expected job {state}, last state was {store.job(job)['state']}")
 
-    def test_existing_weights_start_h3_without_checking_size_or_content(self):
-        self.write_weights(self.model_root, b"not the locked model size or digest")
-        digest = self.patch(core, "digest", side_effect=AssertionError("do not read existing weight content"))
+    def test_existing_weights_of_the_right_size_start_h3_without_hashing_them(self):
+        self.write_weights(self.model_root, b"another content")
         first = self.launch()
         state = self.wait_for_phase(first, "ready")
         self.assertTrue(state["models"]["ready"])
@@ -99,18 +93,14 @@ class H3StartupTest(unittest.TestCase):
         second = self.launch()
         self.assertTrue(self.wait_for_phase(second, "ready")["models"]["ready"])
         self.assertEqual(self.ensure.call_count, 2)
-        digest.assert_not_called()
-        self.assertFalse(second.models.path.exists())
 
     def test_startup_reports_existing_weights_even_without_a_runtime(self):
         self.write_weights(self.model_root)
-        digest = self.patch(core, "digest", side_effect=AssertionError("models must be found without hashing"))
         studio = self.launch(development=False)
         state = self.wait_for_phase(studio, "blocked")
         self.assertEqual(state["h3"]["issue"]["key"], "h3Setup.runtimeMissing")
         self.assertEqual(state["models"]["files"][0]["status"], "found")
         self.assertTrue(state["models"]["ready"])
-        digest.assert_not_called()
         self.ensure.assert_not_called()
 
     def test_bundle_can_be_reviewed_but_not_referenced_while_starting(self):
@@ -121,38 +111,60 @@ class H3StartupTest(unittest.TestCase):
         studio = self.launch()
         try:
             state = self.wait_for_phase(studio, "starting")
-            self.assertTrue(studio.dispatch("bundle.inspect", {"path": str(path)})["can_reference"])
+            self.assertTrue(studio.kit_call("bundle.inspect", {"path": str(path)})["ready"])
             self.assertFalse(state["models"]["selectable"])
             with self.assertRaises(Notice) as caught:
-                studio.dispatch("bundle.install", {"path": str(path), "mode": "reference"})
+                studio.kit_call("bundle.import", {"path": str(path), "reference": True})
             self.assertEqual(caught.exception.key, "h3Setup.configurationBusy")
         finally:
             release.set()
         self.assertTrue(self.wait_for_phase(studio, "ready")["models"]["selectable"])
 
     def test_broken_optional_workshop_does_not_prevent_h3_using_the_imported_weights(self):
-        self.write_weights(self.model_root)
         path = self.offline_bundle()
         addon = path.parent / "matting"
         addon.mkdir()
         (addon / "studio-manifest.json").write_text("[]", encoding="utf-8")
         studio = self.launch()
-        self.wait_for_phase(studio, "ready")
-        result = studio.dispatch("bundle.install", {"path": str(path), "mode": "reference"})
+        self.wait_for_phase(studio, "blocked")
+        result = studio.kit_call("bundle.import", {"path": str(path), "reference": True})
         self.assertEqual(result["warning"]["key"], "matting.badManifest")
         state = self.wait_for_phase(studio, "ready")
-        self.assertEqual(Path(state["models"]["root"]), (path.parent / "models").resolve())
+        self.assertEqual(Path(state["models"]["files"][0]["path"]), path.parent / "models/weights/h3.bin")
         self.assertIsNone(state["matting"]["version"])
-        self.assertEqual(self.ensure.call_count, 2)
+        self.ensure.assert_called_once()
+
+    def test_nothing_runs_while_kakunouko_replaces_files(self):
+        self.write_weights(self.model_root)
+        studio = self.launch()
+        self.wait_for_phase(studio, "ready")
+        close = self.patch(runtime.Runtime, "close", return_value=True)
+        seen = {}
+
+        def call(method, **_):
+            seen.update(method=method, h3=studio.current()["h3"], ready=studio.h3_running(), accepts=studio.queue_running())
+            with self.assertRaises(Notice):
+                studio.kit_call("clean", {"paths": []})
+            return {}
+
+        real = studio.components.kit
+        fake = mock.Mock(wraps=real, ended=False)
+        fake.call.side_effect = lambda method, **given: call(method) if method == "locations.move" else real.call(method, **given)
+        with mock.patch.object(studio.components, "_kit", fake):
+            studio.kit_call("locations.move", {"kind": "models", "path": str(self.root / "new"), "own": True})
+        self.assertEqual((seen["method"], seen["ready"], seen["accepts"]), ("locations.move", False, False))
+        self.assertEqual(seen["h3"], {"phase": "blocked", "issue": {"key": "h3Setup.changing"}})
+        close.assert_called_once()
+        self.wait_for_phase(studio, "ready")
 
     def test_known_missing_weights_are_reported_without_hashing(self):
-        self.model_manifest.append({**self.model_manifest[0], "id": "missing-model", "file": "missing.bin"})
         self.write_weights(self.model_root)
-        digest = self.patch(core, "digest", side_effect=AssertionError("a missing file must be shown first"))
+        self.lock["components"].append({**self.row("h3-model"), "id": "missing-model", "path": "weights/missing.bin"})
+        next(row for row in self.lock["features"] if row["id"] == "h3")["components"].append("missing-model")
+        self.write_lock()
         studio = self.launch()
         self.assertEqual(self.wait_for_phase(studio, "blocked")["h3"]["issue"],
                          {"key": "h3Setup.modelsMissing", "values": {"count": 1}})
-        digest.assert_not_called()
         self.ensure.assert_not_called()
 
     def test_selecting_existing_models_rechecks_and_starts_h3(self):
@@ -163,8 +175,8 @@ class H3StartupTest(unittest.TestCase):
 
         selected = self.root / "previously downloaded"
         self.write_weights(selected)
-        studio.dispatch("models.select", {"path": str(selected)})
-        self.assertEqual(self.wait_for_phase(studio, "ready")["models"]["root"], str(selected.resolve()))
+        self.choose_models(studio, selected)
+        self.assertEqual(self.wait_for_phase(studio, "ready")["models"]["files"][0]["path"], str(selected / "weights/h3.bin"))
         self.ensure.assert_called_once()
 
     def test_selecting_existing_models_lists_them_without_a_runtime(self):
@@ -172,40 +184,30 @@ class H3StartupTest(unittest.TestCase):
         self.assertFalse(self.wait_for_phase(studio, "blocked")["models"]["ready"])
         selected = self.root / "previously downloaded"
         self.write_weights(selected)
-        studio.dispatch("models.select", {"path": str(selected)})
+        self.choose_models(studio, selected)
 
         state = self.wait_for_phase(studio, "blocked")
         self.assertTrue(state["models"]["ready"])
-        self.assertEqual(state["models"]["selected_root"], str(selected.absolute()))
+        self.assertEqual(state["models"]["files"][0]["path"], str(selected / "weights/h3.bin"))
         self.assertEqual(state["h3"]["issue"]["key"], "h3Setup.runtimeMissing")
         self.ensure.assert_not_called()
 
-    def test_blocked_model_path_and_missing_runtime_have_separate_reasons(self):
-        (self.model_root / "weights/h3.bin").mkdir(parents=True)
+    def test_missing_weights_and_missing_runtime_have_separate_reasons(self):
         studio = self.launch(development=False)
         state = self.wait_for_phase(studio, "blocked")
-        self.assertEqual(state["models"]["issue"]["key"], "h3Setup.modelUnreadable")
+        self.assertEqual(state["models"]["issue"]["key"], "h3Setup.modelsMissing")
         self.assertEqual(state["h3"]["issue"]["key"], "h3Setup.runtimeMissing")
         self.ensure.assert_not_called()
 
     def test_runtime_installation_starts_h3_using_existing_weights(self):
         self.write_weights(self.model_root)
-        installed = threading.Event()
-        self.patch(install.RuntimePack, "ready", side_effect=installed.is_set)
-        digest = self.patch(core, "digest", side_effect=AssertionError("do not read weight content when adding a pack"))
         studio = self.launch(development=False)
         self.assertTrue(self.wait_for_phase(studio, "blocked")["models"]["ready"])
-        with studio.gpu:
-            pass
-
-        def install_pack(*args, **kwargs):
-            installed.set()
-            return {"ready": True}
-
-        with mock.patch.object(studio.pack, "install", side_effect=install_pack):
-            studio.dispatch("pack.install", {"path": "fixture.json"})
-        self.wait_for_phase(studio, "ready")
-        digest.assert_not_called()
+        self.serve(studio.components.kit)
+        steps = []
+        studio.kit_call("install", {"feature": "runtime"}, steps.append)
+        state = self.wait_for_phase(studio, "ready")
+        self.assertTrue(state["pack"]["ready"] and steps)
         self.ensure.assert_called_once()
 
     def test_discovery_reads_prepared_runtime_json_without_resolving_venv_python(self):
@@ -275,27 +277,9 @@ class H3StartupTest(unittest.TestCase):
             studio.dispatch("runtime.select", {"path": str(local)})
         self.ensure.assert_not_called()
 
-    def test_model_folder_alias_preserves_path_and_ignores_old_receipts(self):
-        self.write_weights(self.model_root)
-        registry = install.Models(self.root / "profile")
-        core.write_json(registry.path, {"root": str(self.model_root), "files": {"h3-model": {"sha256": "obsolete"}}})
-        self.assertTrue(registry.inspect()["ready"])
-        alias = self.root / "shared alias"
-        try:
-            alias.symlink_to(self.model_root, target_is_directory=True)
-        except OSError as error:
-            self.skipTest(f"Creating a directory symlink is unavailable: {error}")
-
-        with mock.patch.object(core, "digest", side_effect=AssertionError("local weights should not be hashed")):
-            self.assertTrue(registry.select(alias)["ready"])
-        reopened = install.Models(registry.home).inspect()
-        self.assertEqual(reopened["selected_root"], str(alias.absolute()))
-        self.assertEqual(reopened["root"], str(self.model_root.resolve()))
-
     def test_start_failure_can_retry_with_existing_models(self):
         self.write_weights(self.model_root)
         self.ensure.side_effect = [ValueError("fixture driver error"), {}]
-        digest = self.patch(core, "digest", side_effect=AssertionError("retry should not hash weights"))
         studio = self.launch()
         status = self.wait_for_phase(studio, "failed")["h3"]
         self.assertEqual(status["issue"], {"key": "h3Setup.startFailed", "detail": "fixture driver error"})
@@ -303,7 +287,6 @@ class H3StartupTest(unittest.TestCase):
         studio.dispatch("h3.check", {})
         self.wait_for_phase(studio, "ready")
         self.assertEqual(self.ensure.call_count, 2)
-        digest.assert_not_called()
 
     def launch_api(self, *, key="test-key", **options):
         self.patch(h3_api, "tools", return_value=["ffprobe", "ffmpeg"])
@@ -353,7 +336,7 @@ class H3StartupTest(unittest.TestCase):
 
     def test_comfyui_opens_with_every_engine_when_its_files_are_present(self):
         self.write_weights(self.model_root)
-        self.patch(install.TelaPack, "ready", return_value=True)
+        self.patch(components.TelaPack, "ready", return_value=True)
         self.patch(worker.Studio, "probe_tela")
         self.patch(runtime.Runtime, "close", return_value=True)
         self.patch(runtime.Runtime, "native", return_value="http://127.0.0.1:1")
@@ -446,7 +429,8 @@ class H3StartupTest(unittest.TestCase):
 
     def test_owned_runtime_not_yet_listening_does_not_count_as_busy(self):
         home = self.root / "startup-profile"
-        service = runtime.Runtime(home, self.root, install.Models(home), install.RuntimePack(home))
+        found = self.connect(home)
+        service = runtime.Runtime(home, self.root, components.Models(found), components.RuntimePack(found))
         instance = "a" * 32
         service.instance = service.starting_instance = instance
         service.process = mock.Mock()
@@ -480,18 +464,13 @@ class H3StartupTest(unittest.TestCase):
         self.assertFalse(transient)
         self.assertTrue(studio.scheduler.is_alive())
 
-    def test_paths_return_one_folder_snapshot_with_current_file_identity(self):
+    def test_a_replaced_weight_has_another_identity(self):
         self.write_weights(self.model_root)
-        models = install.Models(self.root / "profile")
-        self.assertTrue(models.select(self.model_root)["ready"])
-        old = models.stored()
-        replaced = {"root": str(self.root / "replacement"), "files": {}}
-        with mock.patch.object(models, "stored", side_effect=[old, replaced]) as stored:
-            ref = models.paths()["h3-model"]
-            self.assertEqual(ref["path"], str(self.model_root.resolve() / "weights/h3.bin"))
-        stored.assert_called_once()
+        models = components.Models(self.connect(self.profile))
+        before = models.paths()["h3-model"]
+        self.assertEqual(before["path"], str(self.model_root / "weights/h3.bin"))
         self.write_weights(self.model_root, b"different bytes")
-        self.assertNotEqual(ref["identity"], models.paths()["h3-model"]["identity"])
+        self.assertNotEqual(before["identity"], models.paths()["h3-model"]["identity"])
 
     def test_runtime_and_model_folder_cannot_change_during_a_task(self):
         self.write_weights(self.model_root)
@@ -515,12 +494,11 @@ class H3StartupTest(unittest.TestCase):
                 self.assertTrue(started.wait(5))
                 self.assertFalse(studio.current()["models"]["selectable"])
                 with self.assertRaisesRegex(ValueError, "current task"):
-                    studio.dispatch("models.select", {"path": str(replacement)})
+                    self.choose_models(studio, replacement)
                 with self.assertRaisesRegex(ValueError, "current task"):
                     studio.dispatch("runtime.select", {"path": str(self.checkout / ".runtime")})
                 self.assertFalse(studio.runtime.locations.preference.exists())
-                # Same folder in any spelling (Windows temp may be an 8.3 short name).
-                self.assertEqual(Path(studio.models.stored()["root"]).resolve(), self.model_root.resolve())
+                self.assertEqual(Path(studio.models.inspect()["files"][0]["path"]), self.model_root / "weights/h3.bin")
             finally:
                 finish.set()
             self.wait_for_job(opened, job, "done")

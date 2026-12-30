@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 
+import support  # noqa: F401
 from rift_frame.studio import home_lock, project
 from rift_frame.studio.messages import Notice
 

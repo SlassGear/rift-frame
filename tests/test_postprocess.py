@@ -12,6 +12,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame import cli, core
 from rift_frame.studio import pixels, postprocess, project, shares
 from rift_frame.studio.postprocess import cli as post_cli, engine as pp, project as post

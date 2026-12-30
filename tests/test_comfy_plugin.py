@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image
 
 from comfy_plugin import FOLDER, plugin
+import support  # noqa: F401
 from rift_frame import core, matting, reference, setup
 from rift_frame.motion_ref import preview, timeline, video
 from rift_frame.studio import runtime

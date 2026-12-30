@@ -8,6 +8,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
+import support  # noqa: F401
 from rift_frame.studio import updates
 
 

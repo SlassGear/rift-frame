@@ -48,11 +48,8 @@ def arguments(found, home, command, *, project=None, queue="none", h3=False):
             args += [option, os.environ[name]]
     if os.environ.get("RIFT_FRAME_NO_ONLINE_LIBRARY") == "1":
         args.append("--no-online-library")
-    if found.pin:
-        args += ["--runtime-pin", str(found.pin)]
-    else:
-        # A wheel carries no runtime pin. Its data folder stands in for the checkout, so a runtime chosen with
-        # `setup runtime` or installed by the desktop app is found.
+    if found.kind != "desktop":
+        # The data folder of a wheel stands in for the checkout, so a runtime chosen with `setup runtime` is found.
         args += ["--dev-root", str(found.checkout or home)]
         if os.environ.get("RIFT_FRAME_DEV_RUNTIME"):
             args += ["--dev-runtime", os.environ["RIFT_FRAME_DEV_RUNTIME"]]
@@ -76,7 +73,7 @@ class Worker:
             raise unusable(self.home, error) from error
         self.logged = self.log.tell()
         self.changed = threading.Condition()
-        self.replies, self.next, self.failure = {}, 0, None
+        self.replies, self.steps, self.next, self.failure = {}, {}, 0, None
         self.ready = self.ended = self.closing = False
         flags = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if NT else {
             "start_new_session": True}
@@ -109,6 +106,8 @@ class Worker:
                     self.ready = True
                 elif message.get("event") == "startup_failed":
                     self.failure = message
+                elif "progress" in message:
+                    self.steps[message["id"]] = message["progress"]
                 elif "id" in message:
                     self.replies[message["id"]] = message
                 self.changed.notify_all()
@@ -159,7 +158,26 @@ class Worker:
         notice = message.get("notice")
         if notice:
             raise Notice(notice["key"], message["error"], notice.get("values"))
+        if problem := message.get("problem"):
+            raise Notice(problem["key"], message["error"], problem.get("values"))
         raise RequestError(message["error"])
+
+    def kit(self, method, params):
+        """One call to kakunouko. Its progress goes to stderr and Ctrl+C keeps what was downloaded."""
+        id = self.send("kit.call", {"method": method, "params": params})
+        answered = lambda: id in self.replies or self.ended  # noqa: E731
+        try:
+            while not self.until(answered, 1):
+                with self.changed:
+                    step = self.steps.pop(id, None)
+                if step:
+                    report(progress=step)
+        except KeyboardInterrupt:
+            self.closing = True
+            self.send("kit.cancel", {"id": id})
+            self.until(answered, 10)
+            raise
+        return self.result(id)
 
     def call(self, method, params=None, *, watch=None, cancel=None):
         """`watch(state)` picks the progress to print meanwhile; `cancel` is the request that stops this one."""

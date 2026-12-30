@@ -8,11 +8,13 @@ import {Label} from '@/components/ui/label';
 import {RadioGroup, RadioGroupItem} from '@/components/ui/radio-group';
 import {translate, useI18n, type Issue, type Locale, type Message, type Preferences, type Theme} from './i18n';
 import type {H3Readiness, Invoke, MattingStatus, SetupNotice, State} from './types';
+import {useEnvironmentState} from './environment';
 import {h3DisplayPhase, SetupGuide} from './setup-guide';
 import {EngineSection, engineName} from './engine-settings';
 import {PreviewBackgroundSwitch} from './preview-background';
 import {CommandLineSection} from './command-line';
-import {UpdateSection, type useUpdateCheck} from './update-notice';
+import type {Updates} from '@slassgear/libkakunouko-react';
+import {AppUpdateSection, UpdateSection, type useUpdateCheck} from './update-notice';
 
 const themes: Theme[] = ['system','light','dark','slassgear'];
 const languages: {value: Locale; name: string}[] = [{value:'en',name:'English'},{value:'zh-CN',name:'简体中文'}];
@@ -21,10 +23,11 @@ export function h3StatusMessage(status?:H3Readiness|null):Message {
   return {key:`h3Setup.${status?.phase??'checking'}`};
 }
 
-export function H3Status({state,setupPending,onOpen}:{state?:State;setupPending:boolean;onOpen:()=>void}) {
+export function H3Status({state,onOpen}:{state?:State;onOpen:()=>void}) {
   const {t}=useI18n();
+  const {pending}=useEnvironmentState(state);
   const status=state?.h3;
-  const phase=h3DisplayPhase(state,setupPending);
+  const phase=h3DisplayPhase(state,pending);
   const engine=engineName(state?.engine);
   const detail=phase==='preparing'?t('h3Setup.preparing'):
     status&&'issue' in status?translate(t,status.issue):t('h3Setup.openSettings');
@@ -38,12 +41,13 @@ export function H3Status({state,setupPending,onOpen}:{state?:State;setupPending:
   </div>;
 }
 
-export function Settings({trigger,preferences,setPreferences,state,run,background,setupNotice,toolIssues,setupPending,toolPending,
-  section,onSectionChange,update}: {trigger:ReactElement; preferences:Preferences; update:ReturnType<typeof useUpdateCheck>;
+export function Settings({trigger,preferences,setPreferences,state,run,background,setupNotice,toolIssues,toolPending,warn,
+  section,onSectionChange,update,appUpdates}: {trigger:ReactElement; preferences:Preferences; update:ReturnType<typeof useUpdateCheck>; appUpdates?:Updates|null;
   setPreferences:(change:Partial<Preferences>)=>void; state?:State; run:Invoke; background:Invoke; section?:'appearance'|'h3';
-  setupNotice?:SetupNotice; toolIssues:Record<WebTool,Issue|undefined>; setupPending:boolean; toolPending:Record<WebTool,boolean>;
+  setupNotice?:SetupNotice; toolIssues:Record<WebTool,Issue|undefined>; warn:(issue:Issue)=>void; toolPending:Record<WebTool,boolean>;
   onSectionChange:(section?:'appearance'|'h3')=>void}) {
   const {t} = useI18n();
+  const {pending}=useEnvironmentState(state);
   return <Dialog open={!!section} onOpenChange={open=>onSectionChange(open?'appearance':undefined)}>
     <DialogTrigger asChild>{trigger}</DialogTrigger>
     <DialogContent className="settings-dialog" showCloseButton={false}>
@@ -78,20 +82,20 @@ export function Settings({trigger,preferences,setPreferences,state,run,backgroun
               </RadioGroup>
             </div>
           </section>
-          <UpdateSection preferences={preferences} setPreferences={setPreferences} release={state?.release}
-            info={update.info} checking={update.checking} check={()=>void update.check()}/>
+          {appUpdates?<AppUpdateSection updates={appUpdates} preferences={preferences} setPreferences={setPreferences} release={state?.release}/>:
+            <UpdateSection preferences={preferences} setPreferences={setPreferences} release={state?.release}
+              info={update.info} checking={update.checking} check={()=>void update.check()}/>}
           {state&&(['matting','cadence'] as const).map(name=><ToolSection key={name} name={name} tool={name==='matting'?state.matting:state.cadence_tool}
             background={background} pending={toolPending[name]} issue={toolIssues[name]}/>)}
           <CommandLineSection/>
         </Tabs.Content>
         <Tabs.Content className="settings-body" value="h3">
-          {state&&<EngineSection state={state} run={run} background={background}
-            busy={h3DisplayPhase(state,setupPending)==='preparing'}/>}
+          {state&&<EngineSection state={state} run={run} busy={pending}/>}
           {!state?<p role="status">{t('h3Setup.checking')}</p>:state.engine?.engine==='api'?
             // Local weights are optional with a hosted H3; they only add the built-in matting.
             <details className="setup-disclosure"><summary>{t('engine.apiLocal')}</summary>
-              <SetupGuide state={state} run={run} background={background} notice={setupNotice} pending={setupPending}/></details>:
-            <SetupGuide state={state} run={run} background={background} notice={setupNotice} pending={setupPending}/>}
+              <SetupGuide state={state} run={run} notice={setupNotice} warn={warn}/></details>:
+            <SetupGuide state={state} run={run} notice={setupNotice} warn={warn}/>}
         </Tabs.Content>
       </Tabs.Root>
     </DialogContent>

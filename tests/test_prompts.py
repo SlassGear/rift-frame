@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import support  # noqa: F401
 from rift_frame import generation, prompts, recipe, workflow
 from rift_frame.studio import runtime
 

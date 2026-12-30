@@ -1,6 +1,6 @@
 """Where the files that ship beside the code are, for every way Rift Frame is installed.
 
-- desktop: `<bundle>/source` next to `skills`, `matting`, `cadence` and `runtime-pin.txt`;
+- desktop: `<bundle>/source` next to `skills`, `matting`, `cadence` and `bin`, which holds kakunouko;
 - checkout: `src` next to `skills`;
 - wheel: `<prefix>/share/rift-frame/` with `skills`, put there by pip or uv.
 """
@@ -19,7 +19,6 @@ class Resources:
     kind: str
     source: Path  # goes on PYTHONPATH
     skills: Path
-    pin: Path | None = None
     tools: Path | None = None  # holds `matting` and `cadence`
     checkout: Path | None = None
 
@@ -27,8 +26,8 @@ class Resources:
 def locate(source=None, prefix=None):
     source = Path(source or Path(__file__).resolve().parents[2])
     root = source.parent
-    if (root / "runtime-pin.txt").is_file():
-        return Resources("desktop", source, root / "skills", root / "runtime-pin.txt", root)
+    if source.name == "source" and (root / "skills").is_dir():
+        return Resources("desktop", source, root / "skills", root)
     if source.name == "src" and (root / "skills").is_dir():
         return Resources("checkout", source, root / "skills", checkout=root)
     # The worker needs nothing from here; `skill` says so itself when its folder is missing.

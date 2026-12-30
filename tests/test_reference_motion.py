@@ -1,16 +1,14 @@
 import copy
-import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import time
 import unittest
 from unittest.mock import patch
-import urllib.error
 
 import numpy as np
 
-from rift_frame import core, prompts, workflow
-from rift_frame.studio import install, motion, project, reference_motion, runtime
+import support  # noqa: F401
+from rift_frame import core, prompts, setup, workflow
+from rift_frame.studio import motion, project, reference_motion, runtime
 from rift_frame.studio.messages import Notice
 from rift_frame.motion_ref import fit, graphs, poses, timeline
 from rift_frame.motion_ref.poses import BODY, COUNTS, L_ANKLE, L_HIP, NECK, R_ELBOW, R_SHOULDER, R_WRIST
@@ -164,215 +162,18 @@ class TimedControlTest(unittest.TestCase):
 
 
 class ModelSourceTest(unittest.TestCase):
-    ITEM = {"repo": "Comfy-Org/SDPose", "revision": "abc", "file": "checkpoints/x.safetensors"}
-
-    def test_modelscope_uses_its_own_branch_and_hugging_face_mirrors_the_pin(self):
-        self.assertEqual(install.model_url("https://modelscope.cn/models/", self.ITEM),
-                         "https://modelscope.cn/models/Comfy-Org/SDPose/resolve/master/checkpoints/x.safetensors")
-        self.assertEqual(install.model_url("https://hf-mirror.com", self.ITEM),
-                         "https://hf-mirror.com/Comfy-Org/SDPose/resolve/abc/checkpoints/x.safetensors")
-
-    def test_optional_group_download_refuses_a_wrong_existing_file(self):
-        with TemporaryDirectory() as folder:
-            models = install.Models(folder)
-            models.select(folder)
-            row = models.groups()["reference-motion"]["files"][0]
-            Path(row["path"]).parent.mkdir(parents=True)
-            Path(row["path"]).write_bytes(b"not the model")
-            with self.assertRaises(Notice) as raised:
-                models.obtain_group("reference-motion", lambda _: None)
-            self.assertEqual(raised.exception.key, "models.wrongFile")
-
-    def test_modelscope_can_carry_a_file_under_another_repository(self):
-        item = {**self.ITEM, "modelscope_repo": "someone/copy"}
-        self.assertEqual(install.model_url(install.MODELSCOPE, item),
-                         "https://modelscope.cn/models/someone/copy/resolve/master/checkpoints/x.safetensors")
-        self.assertIn("/Comfy-Org/SDPose/", install.model_url("https://hf-mirror.com", item))
-
     def test_toonout_comes_from_the_copy_on_modelscope_and_from_its_authors_elsewhere(self):
-        item = next(m for m in install.setup.models() if m["id"] == "toonout")
-        self.assertIn("/models/winkidney/toonout/resolve/master/", install.model_url(install.MODELSCOPE, item))
-        self.assertIn("huggingface.co/joelseytre/toonout/resolve/" + item["revision"], install.model_url(install.MODEL_SOURCES[-1], item))
+        item = next(row for row in setup.components()["components"] if row["id"] == "toonout")
+        self.assertEqual([(source["type"], source["repo"]) for source in item["sources"]],
+                         [("modelscope", "winkidney/toonout"), ("huggingface", "joelseytre/toonout")])
 
-
-class Answer:
-    """One scripted reply of a download source: `sent` bytes, then an optional dropped connection."""
-
-    def __init__(self, body, offset=0, *, total=None, sent=None, drop=None):
-        self.data, self.drop = body[offset:][:sent], drop
-        self.status = 206 if offset else 200
-        total = len(body) if total is None else total
-        self.headers = {"Content-Range": f"bytes {offset}-{total - 1}/{total}"} if offset else {"Content-Length": str(total)}
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        return False
-
-    def read(self, _):
-        data, self.data = self.data, b""
-        if not data and self.drop:
-            raise self.drop
-        return data
-
-
-class ModelFallbackTest(unittest.TestCase):
-    BODY = b"0123456789"
-
-    def fetch(self, script, sources=install.MODEL_SOURCES, *, part=None, cancelled=lambda: False, urls=None):
-        """Run fetch_model, or fetch_file for `urls`, against `script`: host -> list of functions(offset) giving an Answer or raising."""
-        item = {"repo": "a/b", "revision": "abc", "file": "x.bin", "size": len(self.BODY),
-                "sha256": hashlib.sha256(self.BODY).hexdigest()}
-        self.asked, script = [], {host: list(steps) for host, steps in script.items()}
-
-        def opened(request, timeout):
-            host = request.host
-            offset = int((request.get_header("Range") or "bytes=0-")[6:-1])
-            self.asked.append((host, offset))
-            return script[host].pop(0)(offset)
-
-        self.folder = TemporaryDirectory()
-        self.addCleanup(self.folder.cleanup)
-        self.target = Path(self.folder.name) / "x.bin"
-        self.part = Path(self.folder.name) / "x.bin.part"
-        if part is not None:
-            self.part.write_bytes(part)
-        self.meter = install.Meter(lambda _: None, "progress.prepareDownload", 100, done=20)
-        with patch.object(install.urllib.request, "urlopen", opened):
-            if urls:
-                install.fetch_file(urls, self.target, item["size"], item["sha256"], lambda _: None, cancelled=cancelled,
-                                   meter=self.meter, leave_slow=True)
-            else:
-                install.fetch_model(sources, item, self.target, lambda _: None, cancelled=cancelled, meter=self.meter)
-
-    def arrived(self):
-        self.assertEqual(self.target.read_bytes(), self.BODY)
-        self.assertFalse(self.part.exists())
-        self.assertEqual(self.meter.done, 20 + len(self.BODY))
-
-    def whole(self, offset):
-        return Answer(self.BODY, offset)
-
-    def missing(self, _):
-        raise urllib.error.HTTPError("https://x.test", 404, "Not Found", {}, None)
-
-    def refused(self, _):
-        raise ConnectionRefusedError("refused")
-
-    def test_sources_are_tried_in_order_until_one_delivers(self):
-        self.fetch({"modelscope.cn": [self.missing], "hf-mirror.com": [self.refused], "huggingface.co": [self.whole]})
-        self.assertEqual([host for host, _ in self.asked], ["modelscope.cn", "hf-mirror.com", "huggingface.co"])
-        self.arrived()
-
-    def test_a_dropped_source_resumes_itself_first_and_then_the_next_continues(self):
-        def drops(offset):
-            return Answer(self.BODY, offset, sent=2, drop=TimeoutError("stalled"))
-
-        self.fetch({"modelscope.cn": [drops] * 3, "hf-mirror.com": [self.whole]})
-        self.assertEqual(self.asked, [("modelscope.cn", 0), ("modelscope.cn", 2), ("modelscope.cn", 4), ("hf-mirror.com", 6)])
-        self.arrived()
-
-    def test_a_connection_that_ends_early_without_an_error_is_a_drop(self):
-        self.fetch({"modelscope.cn": [lambda offset: Answer(self.BODY, offset, sent=4), self.whole]})
-        self.assertEqual(self.asked, [("modelscope.cn", 0), ("modelscope.cn", 4)])
-        self.arrived()
-
-    def test_another_size_or_an_ignored_range_moves_on_before_writing(self):
-        self.fetch({"modelscope.cn": [lambda _: Answer(b"other version")], "hf-mirror.com": [self.whole]})
-        self.arrived()
-        self.fetch({"modelscope.cn": [lambda _: Answer(self.BODY)], "hf-mirror.com": [self.whole]}, part=b"0123")
-        self.assertEqual(self.asked, [("modelscope.cn", 4), ("hf-mirror.com", 4)])
-        self.arrived()
-
-    def test_a_web_page_never_reaches_the_partial_file(self):
-        page = Answer(b"<html>")
-        page.headers = {"Content-Type": "text/html; charset=utf-8"}
-        with self.assertRaisesRegex(urllib.error.URLError, "web page"):
-            self.fetch({"x.test": [lambda _: page]}, ("https://x.test",))
-        self.assertFalse(self.part.exists())
-
-    def test_wrong_content_is_dropped_instead_of_resumed(self):
-        self.fetch({"modelscope.cn": [lambda _: Answer(b"9876543210")], "hf-mirror.com": [self.whole]})
-        self.assertEqual(self.asked, [("modelscope.cn", 0), ("hf-mirror.com", 0)])
-        self.arrived()
-
-    def test_wrong_bytes_from_an_earlier_run_give_the_same_source_a_clean_try(self):
-        self.fetch({"modelscope.cn": [self.whole, self.whole]}, part=b"wrong")
-        self.assertEqual(self.asked, [("modelscope.cn", 5), ("modelscope.cn", 0)])
-        self.arrived()
-
-    def test_a_custom_address_is_the_only_one_and_keeps_its_error(self):
-        with self.assertRaises(urllib.error.HTTPError):
-            self.fetch({"x.test": [self.missing]}, ("https://x.test",))
-        self.assertEqual(self.asked, [("x.test", 0)])
-
-    def test_every_failure_is_named_when_no_source_delivers(self):
-        with self.assertRaises(urllib.error.URLError) as raised:
-            self.fetch({"modelscope.cn": [self.missing], "hf-mirror.com": [self.refused],
-                        "huggingface.co": [lambda _: Answer(b"other version")]})
-        for text in ("modelscope.cn: HTTP Error 404: Not Found", "hf-mirror.com: refused", "huggingface.co: Download source has"):
-            self.assertIn(text, install.network_detail(raised.exception))
-
-    def crawl(self, wait):
-        """Two bytes at a time, `wait` seconds apart; the clock on Windows ticks every 16 ms."""
-        def reply(offset):
-            answer, body = Answer(self.BODY, offset), self.BODY[offset:]
-            blocks = iter([body[i:i + 2] for i in range(0, len(body), 2)])
-
-            def read(_):
-                time.sleep(wait)
-                return next(blocks, b"")
-            answer.read = read
-            return answer
-        return reply
-
-    def test_github_files_try_the_mirrors_first_and_leave_a_slow_one(self):
-        urls = install.github_sources("https://github.com/o/r/releases/download/v1/x.bin")
-        self.assertEqual(urls[-1], "https://github.com/o/r/releases/download/v1/x.bin")
-        self.assertEqual(urls[0], "https://edgeone.gh-proxy.com/" + urls[-1])
-        first, second, github = "edgeone.gh-proxy.com", "hk.gh-proxy.com", "github.com"
-        self.fetch({first: [self.missing], second: [self.refused], github: [self.whole]}, urls=urls)
-        self.assertEqual([host for host, _ in self.asked], [first, second, github])
-        self.arrived()
-        with patch.object(install, "SLOW_WINDOW", 0), patch.object(install, "SLOW_RATE", 10**12):
-            self.fetch({first: [self.crawl(.05)], second: [self.whole]}, urls=urls)
-            self.assertEqual(self.asked, [(first, 0), (second, 2)])
-            self.arrived()
-            # Slow everywhere means a slow connection: the fastest source finishes the file.
-            self.fetch({first: [self.crawl(.3)], second: [self.crawl(.05)] * 2, github: [self.missing]}, urls=urls)
-            self.assertEqual(self.asked, [(first, 0), (second, 2), (github, 4), (second, 4)])
-            self.arrived()
-            self.fetch({"x.test": [self.crawl(.05)]}, urls=["https://x.test/x.bin"])
-            self.arrived()
-
-    def test_the_runtime_manifest_falls_back_when_a_mirror_fails_or_sends_something_else(self):
-        name, content = install.runtime_name(), b"{}"
-        pack = install.RuntimePack("unused", hashlib.sha256(content).hexdigest())
-        replies = {"a.test": lambda: self.refused(0), "b.test": lambda: Answer(b"<html>"), "c.test": lambda: Answer(content)}
-
-        def opened(url, timeout):
-            self.assertTrue(url.endswith(f"/{name}.json"))
-            return replies[url.split("/")[2]]()
-
-        with patch.object(install.urllib.request, "urlopen", opened), patch.object(install, "parse_pack", return_value=[]):
-            self.assertEqual(pack.manifest(sources=("https://a.test/", "https://b.test/", "https://c.test/")), ({}, []))
-            with self.assertRaisesRegex(urllib.error.URLError, "a.test: refused; b.test: Runtime manifest does not match"):
-                pack.manifest(sources=("https://a.test/", "https://b.test/"))
-            with self.assertRaisesRegex(ValueError, "does not match"):
-                pack.manifest(sources=("https://b.test/",))
-
-    def test_local_problems_and_cancelling_do_not_try_another_source(self):
-        with patch.object(install.shutil, "disk_usage", return_value=type("Usage", (), {"free": 0})):
-            with self.assertRaisesRegex(ValueError, "Not enough space"):
-                self.fetch({})
-        self.assertEqual(self.asked, [])
-        with patch.object(install.Path, "open", side_effect=PermissionError("denied")), self.assertRaises(PermissionError):
-            self.fetch({"modelscope.cn": [self.whole]})
-        self.assertEqual(len(self.asked), 1)
-        with self.assertRaises(InterruptedError):
-            self.fetch({"modelscope.cn": [self.whole]}, cancelled=lambda: bool(self.asked))
-        self.assertEqual(len(self.asked), 1)
+    def test_every_weight_has_two_sources_and_a_pinned_hugging_face_revision(self):
+        for row in setup.components()["components"]:
+            if row["kind"] == "model":
+                with self.subTest(row["id"]):
+                    self.assertEqual([source["type"] for source in row["sources"]], ["modelscope", "huggingface"])
+                    self.assertRegex(row["sources"][1]["revision"], r"^[0-9a-f]{40}$")
+                    self.assertRegex(row["files"][0]["sha256"], r"^[0-9a-f]{64}$")
 
 
 class MotionGraphTest(unittest.TestCase):
@@ -402,7 +203,6 @@ class MotionProjectCase(unittest.TestCase):
         self.studio = Studio(root / "profile")
         self.addCleanup(self.studio.close)
         (root / "models").mkdir()
-        self.studio.models.select(root / "models")  # never the developer's shared weights
         (root / "hero").mkdir()
         self.studio.dispatch("project.new", {"path": str(root / "hero"), "name": "Hero", "locale": "zh-CN"})
         self.p = character_fixture.make_project(self.studio.active, root / "pictures")

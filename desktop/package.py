@@ -10,7 +10,6 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
-import urllib.error
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -18,8 +17,9 @@ sys.path.insert(0, str(REPO / "src"))
 from rift_frame.setup import PLUGIN
 from rift_frame.workflow import COMFY_REVISION, NODE_REVISION
 
-VERSION = "v0.14.1"
 PYTHON_VERSION = "3.12.12"
+KIT_LOCK = HERE / "kit.lock.json"
+RUNTIME_PACK = "comfy-runtime-cu130"  # its id in data/components.json
 PACK_LIMIT = 1536 * 1024**2
 OS = "windows" if sys.platform == "win32" else "linux"
 
@@ -31,6 +31,28 @@ def sha256(path):
 
 def run(*args, **kw):
     return subprocess.run(list(map(str, args)), check=True, **kw)
+
+
+def fetch_kit(folder):
+    """The program that downloads and keeps models and packs, from its public release, checked by its hash."""
+    lock = json.loads(KIT_LOCK.read_text(encoding="utf-8"))
+    row, program = lock[OS], folder / ("kakunouko.exe" if OS == "windows" else "kakunouko")
+    stamp = folder / "version.txt"
+    if program.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == row["sha256"]:
+        return program
+    with urllib.request.urlopen(lock["url"] + row["file"], timeout=120) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != row["sha256"]:
+        raise ValueError(f"{row['file']} does not have the hash in {KIT_LOCK.name}")
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as directory:
+        archive, new = Path(directory) / row["file"], Path(directory) / "new"
+        archive.write_bytes(data)
+        shutil.unpack_archive(archive, new)
+        for path in new.iterdir():
+            path.replace(folder / path.name)  # Also while an app from this checkout runs the old one.
+    stamp.write_text(row["sha256"] + "\n", encoding="utf-8")
+    return program
 
 
 def py(folder):
@@ -117,8 +139,11 @@ def make_desktop(args, stage, scratch, seed):
     shutil.copytree(REPO / "third_party", stage / "licenses")
     for file in ("LICENSE", "THIRD_PARTY.md"):
         shutil.copyfile(REPO / file, stage / "licenses" / file)
-    if args.runtime_manifest:
-        (stage / "runtime-pin.txt").write_text(sha256(args.runtime_manifest) + "\n", encoding="utf-8")
+    program = fetch_kit(HERE / "kit")
+    (stage / "bin").mkdir()
+    shutil.copy2(program, stage / "bin" / program.name)
+    for name in ("LICENSE", "THIRD_PARTY.txt"):
+        shutil.copyfile(program.parent / name, stage / "licenses" / f"kakunouko-{name}")
     for name, folder in web_tools(args):
         copy_web_tool(folder, stage / name)
 
@@ -147,8 +172,8 @@ def make_runtime(args, stage, scratch, seed):
     snapshot(stage / "sources/birefnet", "https://github.com/lldacing/ComfyUI_BiRefNet_ll.git", NODE_REVISION, args.birefnet, scratch)
     shutil.copyfile(lock, stage / "dependency-lock.txt")
     shutil.copyfile(REPO / "THIRD_PARTY.md", stage / "THIRD_PARTY.md")
-    platform = OS + "-x64-cu130"
-    prefix = f"h3-runtime-{VERSION}-{platform}"
+    tag, platform = f"runtime-{args.version}", OS + "-x64"
+    prefix = f"{RUNTIME_PACK}-{args.version}-{platform}"
     archive = scratch / (prefix + ".tar.gz")
     with tarfile.open(archive, "w:gz", compresslevel=1) as tar:
         for item in sorted(stage.iterdir()):
@@ -156,141 +181,38 @@ def make_runtime(args, stage, scratch, seed):
     args.output.mkdir(parents=True, exist_ok=True)
     parts = chunk(archive, args.output, prefix)
     archive.unlink()
-    manifest = dict(schema_version=1, release=VERSION, platform=platform, comfy=COMFY_REVISION, birefnet=NODE_REVISION,
-                    parts=parts, python=PYTHON_VERSION, build_source="local-cache" if args.site_cache else "locked-wheels",
-                    dependency_lock_sha256=sha256(lock))
-    (args.output / (prefix + ".json")).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-
-
-def place(source, target):
-    """Hard links keep a local bundle build from doubling ~52 GB of weights on the same disk."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        os.link(source, target)
-    except OSError as error:
-        # Btrfs subvolumes and other disks refuse hard links (EXDEV); say so before a long full copy.
-        print(f"Copying {source.name} ({source.stat().st_size / 1e9:.1f} GB): cannot hard-link ({error.strerror})", flush=True)
-        shutil.copyfile(source, target)
-
-
-# Every offline bundle carries these beside its JSON, whatever else is inside. The MiniMax H3 license (section III)
-# asks for its full text and a file named NOTICE with every copy of the weights.
-BUNDLE_NOTICES = {"LICENSE": "LICENSE", "THIRD_PARTY.md": "THIRD_PARTY.md", "NOTICE": "third_party/minimax-h3-NOTICE",
-                  "MiniMax-H3-LICENSE.txt": "third_party/minimax-h3-LICENSE"}
-
-
-def bundle_notices(out):
-    for name, source in BUNDLE_NOTICES.items():
-        shutil.copyfile(REPO / source, out / name)
-    return {name: sha256(out / name) for name in BUNDLE_NOTICES}
-
-
-def make_bundle(args):
-    """Offline bundle: one JSON beside runtime parts and unpacked weights (docs/desktop.md, section 离线包格式)."""
-    from rift_frame import setup
-    out = args.output
-    if out.exists() and any(out.iterdir()):
-        raise SystemExit("Choose an empty output folder for the offline bundle")
-    if not args.runtime_manifest and not args.models_root and not args.tela_archive:
-        raise SystemExit("Give --runtime-manifest, --models-root, --tela-archive or a combination")
-    out.mkdir(parents=True, exist_ok=True)
-    platform = OS + "-x64-cu130"
-    info = dict(schema="rift-frame-offline-bundle", schema_version=1, release=VERSION, platform=platform, runtime=None, models=[])
-    sums = bundle_notices(out)
-    if args.runtime_manifest:
-        manifest = json.loads(args.runtime_manifest.read_text(encoding="utf-8"))
-        if manifest.get("release") != VERSION:
-            raise SystemExit("Runtime manifest belongs to another release")
-        platform = info["platform"] = manifest["platform"]
-        for row in manifest["parts"]:
-            part = args.runtime_manifest.parent / row["name"]
-            if part.stat().st_size != row["size"] or sha256(part) != row["sha256"]:
-                raise SystemExit(f"Runtime part does not match its manifest: {part.name}")
-            place(part, out / row["name"])
-            sums[row["name"]] = row["sha256"]
-        place(args.runtime_manifest, out / args.runtime_manifest.name)
-        sums[args.runtime_manifest.name] = sha256(args.runtime_manifest)
-        info["runtime"] = {"manifest": args.runtime_manifest.name}
-    if args.models_root:
-        for row in setup.models():
-            source = setup.model_path(args.models_root, row)
-            if not source.is_file():
-                if args.allow_partial:
-                    print("Skipping missing weight", row["id"], flush=True)
-                    continue
-                raise SystemExit(f"Missing weight {row['id']}: {source}")
-            print("Verifying", row["id"], flush=True)
-            if source.stat().st_size != row["size"] or sha256(source) != row["sha256"]:
-                raise SystemExit(f"Weight does not match the model lock: {row['id']}")
-            relative = "models/" + setup.model_path(Path(""), row).as_posix()
-            place(source, out / relative)
-            info["models"].append(dict(id=row["id"], path=relative, size=row["size"], sha256=row["sha256"]))
-            sums[relative] = row["sha256"]
-    if args.tela_archive:
-        # Only the archive this build pins; Studio unpacks it on import (see src/.../data/tela.lock.json).
-        lock = json.loads((REPO / "src/rift_frame/data/tela.lock.json").read_text(encoding="utf-8"))
-        asset = lock["assets"][platform.rsplit("-", 1)[0]]
-        if (args.tela_archive.name != asset["name"] or args.tela_archive.stat().st_size != asset["size"]
-                or sha256(args.tela_archive) != asset["sha256"]):
-            raise SystemExit(f"tela archive does not match the pinned {lock['version']} {asset['name']}")
-        place(args.tela_archive, out / asset["name"])
-        info["tela"] = {"archive": asset["name"], "size": asset["size"], "sha256": asset["sha256"],
-                        "version": lock["version"]}
-        sums[asset["name"]] = asset["sha256"]
-        # tela runs ffmpeg and ffprobe by name and ships neither; the pinned LGPL build travels with it.
-        tools = lock["ffmpeg"]["assets"][platform.rsplit("-", 1)[0]]
-        source = args.ffmpeg_archive
-        if (not source or source.name != tools["name"] or source.stat().st_size != tools["size"]
-                or sha256(source) != tools["sha256"]):
-            raise SystemExit(f"Give --ffmpeg-archive with the pinned {tools['name']}")
-        place(source, out / tools["name"])
-        info["tela"]["ffmpeg"] = dict(tools, version=lock["ffmpeg"]["version"])
-        sums[tools["name"]] = tools["sha256"]
-        if args.tela_rtx20_archive:
-            library, source = lock["rtx20"]["assets"][platform.rsplit("-", 1)[0]], args.tela_rtx20_archive
-            if (source.name != library["name"] or source.stat().st_size != library["size"]
-                    or sha256(source) != library["sha256"]):
-                raise SystemExit(f"--tela-rtx20-archive is not the pinned {library['name']}")
-            place(source, out / library["name"])
-            info["tela"]["rtx20"] = dict(library)
-            sums[library["name"]] = library["sha256"]
-    for name, folder in web_tools(args):
-        sums.update(copy_web_tool(folder, out / name))
-    name = f"rift-frame-offline-{VERSION}-{platform}.json"
-    (out / name).write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
-    sums[name] = sha256(out / name)
-    (out / "SHA256SUMS.txt").write_text("".join(f"{digest}  {path}\n" for path, digest in sorted(sums.items())),
-                                         encoding="utf-8")
-    print(out / name)
+    # Replaces the entry of this platform in src/rift_frame/data/components.json once the release is public.
+    row = dict(id=RUNTIME_PACK, version=args.version, platform=platform, kind="pack", license="GPL-3.0 and others",
+               format="tar.gz", checks=[f"python/{py(Path()).as_posix()}", "sources/comfy/main.py",
+                                        "sources/birefnet/birefnet/models/birefnet.py"],
+               files=parts, sources=[dict(type="github", repo="SlassGear/rift-frame", tag=tag)])
+    (args.output / (prefix + ".json")).write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("desktop", "runtime", "offline-bundle"))
-    parser.add_argument("--output", required=True, type=lambda p: Path(p).resolve())
+    parser.add_argument("kind", choices=("kit", "desktop", "runtime"),
+                        help="kit only fetches the kakunouko program into desktop/kit")
+    parser.add_argument("--output", type=lambda p: Path(p).resolve())
     parser.add_argument("--cache", type=lambda p: Path(p).resolve())
-    parser.add_argument("--models-root", type=lambda p: Path(p).expanduser().resolve(strict=True))
-    parser.add_argument("--ffmpeg-archive", type=lambda p: Path(p).expanduser().resolve(strict=True))
-    parser.add_argument("--allow-partial", action="store_true")
+    parser.add_argument("--version", help="Number of a new runtime pack, one above that in data/components.json")
     parser.add_argument("--seed", type=lambda p: Path(p).resolve(strict=True))
     parser.add_argument("--uv", default="uv")
     parser.add_argument("--comfy", type=Path)
     parser.add_argument("--birefnet", type=Path)
     parser.add_argument("--site-cache", type=Path)
-    parser.add_argument("--runtime-manifest", type=lambda p: Path(p).resolve(strict=True))
-    parser.add_argument("--tela-archive", type=lambda p: Path(p).resolve(strict=True),
-                        help="The pinned tela release archive; the bundle then also serves the tela engine")
-    parser.add_argument("--tela-rtx20-archive", type=lambda p: Path(p).resolve(strict=True),
-                        help="With --tela-archive: the pinned tela library for RTX 20-series cards")
     parser.add_argument("--matting-tool", type=lambda p: Path(p).resolve(strict=True),
                         help="Folder from Null Matte `pnpm build:studio` (output/studio)")
     parser.add_argument("--cadence-tool", type=lambda p: Path(p).resolve(strict=True),
                         help="Folder from Beat Cel `pnpm build:studio` (output/studio)")
     args = parser.parse_args()
-    if args.kind == "offline-bundle":
-        return make_bundle(args)
-    if not args.cache:
-        parser.error("--cache is required to build desktop resources or runtime packs")
+    if args.kind == "kit":
+        print(fetch_kit(HERE / "kit"))
+        return
+    if not args.output or not args.cache:
+        parser.error("--output and --cache are required to build desktop resources or runtime packs")
+    if args.kind == "runtime" and not (args.version or "").isdigit():
+        parser.error("Give the runtime pack a --version such as 2")
     args.cache.mkdir(parents=True, exist_ok=True)
     seed = args.seed or managed_seed(args.uv, args.cache)
     if args.kind == "desktop" and args.output.exists():

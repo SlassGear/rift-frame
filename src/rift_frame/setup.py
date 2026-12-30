@@ -4,7 +4,6 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import urllib.request
 
 import yaml
 from . import core
@@ -16,13 +15,23 @@ SOURCES = {
 }
 
 
-def models():
-    return json.loads((DATA / "models.lock.json").read_text())["models"]
+# Everything the app downloads, with the size and SHA-256 of every file. kakunouko reads it too.
+COMPONENTS = DATA / "components.json"
+# Optional weights: never part of H3 readiness, only of the features that use them.
+REFERENCE_GROUPS = ("reference-motion", "reference-video")
 
 
-def reference_models():
-    """Optional model groups: never part of H3 readiness, only of the features that use them."""
-    return json.loads((DATA / "reference-models.lock.json").read_text())["groups"]
+def components():
+    return json.loads(COMPONENTS.read_text(encoding="utf-8"))
+
+
+def models(feature="h3"):
+    """The weights of one feature: id, place below a model folder, size and SHA-256."""
+    lock = components()
+    wanted = next(row["components"] for row in lock["features"] if row["id"] == feature)
+    return [dict(id=row["id"], path=row["path"], subdir=row["path"].partition("/")[0], license=row["license"],
+                 size=row["files"][0]["size"], sha256=row["files"][0]["sha256"])
+            for row in lock["components"] if row["id"] in wanted]
 
 
 def model_root():
@@ -30,7 +39,7 @@ def model_root():
 
 
 def model_path(root, row):
-    return Path(root) / row["subdir"] / row.get("filename", Path(row["file"]).name)
+    return Path(root) / row["path"]
 
 
 def verify_models(root, overrides=None):
@@ -47,27 +56,31 @@ def verify_models(root, overrides=None):
     return result
 
 
-def download_models(root):
-    root = Path(root).absolute()
-    for row in models():
-        path = model_path(root, row)
-        if path.exists():
-            if path.stat().st_size != row["size"] or core.digest(path) != row["sha256"]:
-                raise ValueError("Existing model changed; inspect without overwriting: " + str(path))
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial = path.with_suffix(path.suffix + ".part")
-        if partial.exists():
-            raise ValueError("Partial download retained; move it aside before retrying: " + str(partial))
-        url = f'https://huggingface.co/{row["repo"]}/resolve/{row["revision"]}/{row["file"]}'
-        # Original ToonOut weight resides at the repository root.
-        print("Downloading", row["id"], row["size"], "bytes", flush=True)
-        with urllib.request.urlopen(url, timeout=120) as response, partial.open("xb") as stream:
-            shutil.copyfileobj(response, stream, 8 * 1024 * 1024)
-        if partial.stat().st_size != row["size"] or core.digest(partial) != row["sha256"]:
-            raise ValueError("Downloaded model failed verification; .part retained")
-        partial.replace(path)
-    return verify_models(root)
+def download_models(root=None):
+    """Download what is missing into the model folder of the SG tools, or into `root`, and return where everything is."""
+    from libkakunouko import KitError
+    from .studio import components as studio, resources  # Studio imports this module.
+    from .studio.messages import Notice
+    found = studio.Components(resources.default_home())
+    try:
+        kit = found.kit
+        if root:
+            kit.set_location("models", Path(root).expanduser())
+            found.folder_chosen()
+        last = None
+
+        def progress(step):
+            nonlocal last
+            if (step["stage"], step.get("file")) != last:
+                last = step["stage"], step.get("file")
+                print(step["stage"], step.get("file", ""), step["bytes_total"], "bytes", file=sys.stderr, flush=True)
+
+        found.install(studio.H3, progress)
+        return {row["id"]: row["path"] for row in kit.status(studio.H3)}
+    except KitError as error:
+        raise Notice(error.key, str(error), error.values) from error
+    finally:
+        found.close()
 
 
 def checkout(path, url, revision):
@@ -94,6 +107,32 @@ def plugin_source():
         if (folder / "__init__.py").is_file():
             return folder
     raise ValueError(f"This Rift Frame installation lacks its ComfyUI nodes ({shared}). Reinstall it.")
+
+
+# Every offline bundle carries these, whatever else is inside. The MiniMax H3 license (section III) asks for its full
+# text and a file named NOTICE with every copy of the weights.
+BUNDLE_NOTICES = {"LICENSE": "LICENSE", "THIRD_PARTY.md": "THIRD_PARTY.md", "NOTICE": "third_party/minimax-h3-NOTICE",
+                  "MiniMax-H3-LICENSE.txt": "third_party/minimax-h3-LICENSE"}
+
+
+def write_notices(folder):
+    """Put the licenses into an offline bundle and add them to its SHA256SUMS.txt."""
+    folder, root, shared = Path(folder), Path(__file__).resolve().parents[2], Path(sys.prefix) / "share/rift-frame"
+    for name, source in BUNDLE_NOTICES.items():
+        # In the app they lie side by side in `licenses`.
+        found = next((path for path in (root / "licenses" / Path(source).name, root / source, shared / source)
+                      if path.is_file()), None)
+        if not found:
+            raise ValueError(f"This Rift Frame installation lacks {source}. Reinstall it.")
+        shutil.copyfile(found, folder / name)
+    add_sums(folder, BUNDLE_NOTICES)
+
+
+def add_sums(folder, names):
+    sums = Path(folder) / "SHA256SUMS.txt"
+    rows = dict(reversed(line.split("  ", 1)) for line in sums.read_text(encoding="utf-8").splitlines())
+    rows.update((name, core.digest(Path(folder) / name)) for name in names)
+    sums.write_text("".join(f"{digest}  {name}\n" for name, digest in sorted(rows.items())), encoding="utf-8", newline="\n")
 
 
 def write_nodes(target):

@@ -1,0 +1,586 @@
+{
+  "schema": "slassgear.components",
+  "schema_version": 1,
+  "app": "rift-frame",
+  "components": [
+    {
+      "id": "comfy-runtime-cu130",
+      "version": "1",
+      "platform": "windows-x64",
+      "kind": "pack",
+      "license": "GPL-3.0 and others",
+      "format": "tar.gz",
+      "checks": [
+        "python/python.exe",
+        "sources/comfy/main.py",
+        "sources/birefnet/birefnet/models/birefnet.py"
+      ],
+      "files": [
+        {
+          "name": "h3-runtime-v0.14.1-windows-x64-cu130.tar.gz.part01",
+          "size": 1610612736,
+          "sha256": "102ab94baf0d4024bb243ef494092006f24ee1550efa96530715411cb8ee0586"
+        },
+        {
+          "name": "h3-runtime-v0.14.1-windows-x64-cu130.tar.gz.part02",
+          "size": 1301207356,
+          "sha256": "0df8b73be9bccfee1d56ef7b10608221539688aa21018e855c24f3f70440b0f6"
+        }
+      ],
+      "sources": [
+        {
+          "type": "github",
+          "repo": "SlassGear/rift-frame",
+          "tag": "v0.14.1"
+        }
+      ],
+      "adopt": [
+        {
+          "receipt": "installed.json",
+          "field": "manifest_sha256",
+          "value": "4489add7596f42f144ad1eb48129ddc3b9b687d344ce8bd91f72a3b790c153e2"
+        }
+      ]
+    },
+    {
+      "id": "comfy-runtime-cu130",
+      "version": "1",
+      "platform": "linux-x64",
+      "kind": "pack",
+      "license": "GPL-3.0 and others",
+      "format": "tar.gz",
+      "checks": [
+        "python/bin/python3",
+        "sources/comfy/main.py",
+        "sources/birefnet/birefnet/models/birefnet.py"
+      ],
+      "files": [
+        {
+          "name": "h3-runtime-v0.14.1-linux-x64-cu130.tar.gz.part01",
+          "size": 1610612736,
+          "sha256": "eadc370b0cba4f7a5a20c89ea055c43722b8222d809dceee02dd470b80a00f80"
+        },
+        {
+          "name": "h3-runtime-v0.14.1-linux-x64-cu130.tar.gz.part02",
+          "size": 1610612736,
+          "sha256": "2b0b4de6efe77e2f11de39cd649d0e0ae0e38f6608fc9ad0d0c12bc93ec094fd"
+        },
+        {
+          "name": "h3-runtime-v0.14.1-linux-x64-cu130.tar.gz.part03",
+          "size": 836215669,
+          "sha256": "8eb2536b061b14ed148784f41c273f4b632a2e6607305fe330715e09b9ce5ece"
+        }
+      ],
+      "sources": [
+        {
+          "type": "github",
+          "repo": "SlassGear/rift-frame",
+          "tag": "v0.14.1"
+        }
+      ],
+      "adopt": [
+        {
+          "receipt": "installed.json",
+          "field": "manifest_sha256",
+          "value": "ef4eae4158ae4b9decf07e38270cad0a1e20076ea8bf6d049b17ef5c4b8f45f4"
+        }
+      ]
+    },
+    {
+      "id": "ffmpeg-lgpl",
+      "version": "n8.1.4-18-g22b33bc196",
+      "platform": "windows-x64",
+      "kind": "pack",
+      "license": "LGPL-2.1-or-later",
+      "format": "zip",
+      "checks": [
+        "bin/ffmpeg.exe",
+        "bin/ffprobe.exe"
+      ],
+      "files": [
+        {
+          "name": "ffmpeg-n8.1.4-18-g22b33bc196-win64-lgpl-shared-8.1.zip",
+          "size": 81598089,
+          "sha256": "592f2e69cfe0ba612b2f2335cb6dbc01b08894271ad71fcef000d44d088e8786"
+        }
+      ],
+      "sources": [
+        {
+          "type": "github",
+          "repo": "SlassGear/rift-frame",
+          "tag": "v0.4.1"
+        }
+      ],
+      "adopt": [
+        {
+          "receipt": "installed.json",
+          "field": "sha256",
+          "value": "592f2e69cfe0ba612b2f2335cb6dbc01b08894271ad71fcef000d44d088e8786"
+        }
+      ]
+    },
+    {
+      "id": "ffmpeg-lgpl",
+      "version": "n8.1.4-18-g22b33bc196",
+      "platform": "linux-x64",
+      "kind": "pack",
+      "license": "LGPL-2.1-or-later",
+      "format": "tar.xz",
+      "checks": [
+        "bin/ffmpeg",
+        "bin/ffprobe"
+      ],
+      "files": [
+        {
+          "name": "ffmpeg-n8.1.4-18-g22b33bc196-linux64-lgpl-8.1.tar.xz",
+          "size": 56527484,
+          "sha256": "9ace05149d54470ffd49eb9db1ce2ecfc9bdb3431f921c6a617335e9532edf6b"
+        }
+      ],
+      "sources": [
+        {
+          "type": "github",
+          "repo": "SlassGear/rift-frame",
+          "tag": "v0.4.1"
+        }
+      ],
+      "adopt": [
+        {
+          "receipt": "installed.json",
+          "field": "sha256",
+          "value": "9ace05149d54470ffd49eb9db1ce2ecfc9bdb3431f921c6a617335e9532edf6b"
+        }
+      ]
+    },
+    {
+      "id": "tela",
+      "version": "v0.5.26",
+      "platform": "windows-x64",
+      "kind": "pack",
+      "license": "BUSL-1.1",
+      "format": "zip",
+      "checks": [
+        "bin/tela.dll",
+        "assets/qwen2-tokenizer/vocab.json"
+      ],
+      "files": [
+        {
+          "name": "tela-windows-x86_64.zip",
+          "size": 610860259,
+          "sha256": "f951161e9a1dea9ba27caf9b4a82908fda457a89844a6ff51af9736aeae5a25b"
+        }
+      ],
+      "sources": [
+        {
+          "type": "github",
+          "repo": "sfumato-ai/tela",
+          "tag": "v0.5.26"
+        }
+      ],
+      "adopt": [
+        {
+          "receipt": "installed.json",
+          "field": "sha256",
+          "value": "f951161e9a1dea9ba27caf9b4a82908fda457a89844a6ff51af9736aeae5a25b"
+        }
+      ]
+    },
+    {
+      "id": "tela",
+      "version": "v0.5.26",
+      "platform": "linux-x64",
+      "kind": "pack",
+      "license": "BUSL-1.1",
+      "format": "tar.gz",
+      "checks": [
+        "lib/libtela.so",
+        "assets/qwen2-tokenizer/vocab.json"
+      ],
+      "files": [
+        {
+          "name": "tela-linux-x86_64.tar.gz",
+          "size": 638372820,
+          "sha256": "45df100348c17cee1694fc9aae578643d15cd3c862dc28ba13f40101ecb194cb"
+        }
+      ],
+      "sources": [
+        {
+          "type": "github",
+          "repo": "sfumato-ai/tela",
+          "tag": "v0.5.26"
+        }
+      ],
+      "adopt": [
+        {
+          "receipt": "installed.json",
+          "field": "sha256",
+          "value": "45df100348c17cee1694fc9aae578643d15cd3c862dc28ba13f40101ecb194cb"
+        }
+      ]
+    },
+    {
+      "id": "tela-rtx20",
+      "version": "v0.5.26",
+      "platform": "windows-x64",
+      "kind": "pack",
+      "license": "BUSL-1.1",
+      "format": "zip",
+      "checks": [
+        "bin/tela.dll"
+      ],
+      "files": [
+        {
+          "name": "tela-v0.5.26-rtx20-windows-x64.zip",
+          "size": 30869718,
+          "sha256": "eeaa1bba822949764c6a36b615e2e4a617fc2d9728a01c3eaafa8c64be0c5fc6"
+        }
+      ],
+      "sources": [
+        {
+          "type": "github",
+          "repo": "SlassGear/rift-frame",
+          "tag": "tela-v0.5.26-rtx20"
+        }
+      ]
+    },
+    {
+      "id": "tela-rtx20",
+      "version": "v0.5.26",
+      "platform": "linux-x64",
+      "kind": "pack",
+      "license": "BUSL-1.1",
+      "format": "zip",
+      "checks": [
+        "lib/libtela.so"
+      ],
+      "files": [
+        {
+          "name": "tela-v0.5.26-rtx20-linux-x64.zip",
+          "size": 32827262,
+          "sha256": "f678adcc009a38d3c3b4ebf30246b05a2c88433f8b3d7f10a2183c668da60164"
+        }
+      ],
+      "sources": [
+        {
+          "type": "github",
+          "repo": "SlassGear/rift-frame",
+          "tag": "tela-v0.5.26-rtx20"
+        }
+      ]
+    },
+    {
+      "id": "minimax_h3_fl2va_pruned_int8_convrot",
+      "version": "7e75982b97cd",
+      "platform": "any",
+      "kind": "model",
+      "license": "minimax-h3-community-license-agreement",
+      "path": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+      "files": [
+        {
+          "name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+          "size": 20970379616,
+          "sha256": "e889202c41dafb67b10d67b97f0d8541508036a6090af23425a5c2615d03c47a"
+        }
+      ],
+      "sources": [
+        {
+          "type": "modelscope",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "master",
+          "file": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+        },
+        {
+          "type": "huggingface",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "7e75982b97cd5a41d2dcfa1904ee88d0686d6fd1",
+          "file": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "qwen3vl_32b_minimax_h3_int8_convrot",
+      "version": "7e75982b97cd",
+      "platform": "any",
+      "kind": "model",
+      "license": "minimax-h3-community-license-agreement",
+      "path": "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+      "files": [
+        {
+          "name": "qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+          "size": 27141342152,
+          "sha256": "bc2ced0fbea64757fa9acddccfc0b3f4819d1dcf1da6c124d690d368be283923"
+        }
+      ],
+      "sources": [
+        {
+          "type": "modelscope",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "master",
+          "file": "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+        },
+        {
+          "type": "huggingface",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "7e75982b97cd5a41d2dcfa1904ee88d0686d6fd1",
+          "file": "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "minimax_h3_video_vae_int8_convrot",
+      "version": "7e75982b97cd",
+      "platform": "any",
+      "kind": "model",
+      "license": "minimax-h3-community-license-agreement",
+      "path": "vae/minimax_h3_video_vae_int8_convrot.safetensors",
+      "files": [
+        {
+          "name": "minimax_h3_video_vae_int8_convrot.safetensors",
+          "size": 2811065184,
+          "sha256": "52a2c8c73583c86e4f41cdcce3a6ad0ea562987bc0bf3d60a0cef5f5c8e60c0e"
+        }
+      ],
+      "sources": [
+        {
+          "type": "modelscope",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "master",
+          "file": "vae/minimax_h3_video_vae_int8_convrot.safetensors"
+        },
+        {
+          "type": "huggingface",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "7e75982b97cd5a41d2dcfa1904ee88d0686d6fd1",
+          "file": "vae/minimax_h3_video_vae_int8_convrot.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "toonout",
+      "version": "cbf720eca394",
+      "platform": "any",
+      "kind": "model",
+      "license": "MIT",
+      "path": "toonout/toonout.pth",
+      "files": [
+        {
+          "name": "toonout.pth",
+          "size": 885046394,
+          "sha256": "8c7f8a0bc24400f4caade76622f75ff22ca1e93e169add9d2b70093e2487fbe5"
+        }
+      ],
+      "sources": [
+        {
+          "type": "modelscope",
+          "repo": "winkidney/toonout",
+          "revision": "master",
+          "file": "birefnet_finetuned_toonout.pth"
+        },
+        {
+          "type": "huggingface",
+          "repo": "joelseytre/toonout",
+          "revision": "cbf720eca394edcde66b861a8a8c20fbabe9c748",
+          "file": "birefnet_finetuned_toonout.pth"
+        }
+      ]
+    },
+    {
+      "id": "sdpose_wholebody_fp16",
+      "version": "acb43fbe8142",
+      "platform": "any",
+      "kind": "model",
+      "license": "MIT",
+      "path": "checkpoints/sdpose_wholebody_fp16.safetensors",
+      "files": [
+        {
+          "name": "sdpose_wholebody_fp16.safetensors",
+          "size": 1916645792,
+          "sha256": "63d01f9a7494560693b24767f4469d59c9d3266b31ff0a253e74d1e611442721"
+        }
+      ],
+      "sources": [
+        {
+          "type": "modelscope",
+          "repo": "Comfy-Org/SDPose",
+          "revision": "master",
+          "file": "checkpoints/sdpose_wholebody_fp16.safetensors"
+        },
+        {
+          "type": "huggingface",
+          "repo": "Comfy-Org/SDPose",
+          "revision": "acb43fbe8142b54d9ebd52b720b81dd4e14c8d81",
+          "file": "checkpoints/sdpose_wholebody_fp16.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "rt_detr_v4_x_hgnet_fp16",
+      "version": "acb43fbe8142",
+      "platform": "any",
+      "kind": "model",
+      "license": "Apache-2.0",
+      "path": "diffusion_models/rt_detr_v4-x-hgnet_fp16.safetensors",
+      "files": [
+        {
+          "name": "rt_detr_v4-x-hgnet_fp16.safetensors",
+          "size": 123968978,
+          "sha256": "581f9af9bbabb664d1891cbccd823308b176ecd409146f954dfa39af3bec2476"
+        }
+      ],
+      "sources": [
+        {
+          "type": "modelscope",
+          "repo": "Comfy-Org/SDPose",
+          "revision": "master",
+          "file": "diffusion_models/rt_detr_v4-x-hgnet_fp16.safetensors"
+        },
+        {
+          "type": "huggingface",
+          "repo": "Comfy-Org/SDPose",
+          "revision": "acb43fbe8142b54d9ebd52b720b81dd4e14c8d81",
+          "file": "diffusion_models/rt_detr_v4-x-hgnet_fp16.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "minimax_h3_fun_controlnet_union_2_0",
+      "version": "e5eb578a8929",
+      "platform": "any",
+      "kind": "model",
+      "license": "minimax-h3-community-license-agreement",
+      "path": "model_patches/minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors",
+      "files": [
+        {
+          "name": "minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors",
+          "size": 4531220608,
+          "sha256": "890af58bb350f0c2f6c409b1c67ea8f4196654297d037769b72de1e6f504c612"
+        }
+      ],
+      "sources": [
+        {
+          "type": "modelscope",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "master",
+          "file": "model_patches/minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors"
+        },
+        {
+          "type": "huggingface",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "e5eb578a89295337b8ff433a035929ce0279e0b6",
+          "file": "model_patches/minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "singularity_h3_ref2va_v1_3_int8",
+      "version": "1259cf16cd0b",
+      "platform": "any",
+      "kind": "model",
+      "license": "See the pinned upstream model card",
+      "path": "diffusion_models/Minimax-h3_Singularity_ref2va_v1.3_int8.safetensors",
+      "files": [
+        {
+          "name": "Minimax-h3_Singularity_ref2va_v1.3_int8.safetensors",
+          "size": 34004507622,
+          "sha256": "551915097b8727537a82f3a2c5acec965165ec84e780b3e9a5f28ce867fddf08"
+        }
+      ],
+      "sources": [
+        {
+          "type": "modelscope",
+          "repo": "WarmBloodAban/Minimax-h3_Singularity",
+          "revision": "master",
+          "file": "Minimax-h3_Singularity_ref2va_v1.3_int8.safetensors"
+        },
+        {
+          "type": "huggingface",
+          "repo": "WarmBloodAban/Minimax-h3_Singularity",
+          "revision": "1259cf16cd0b655ba691a32fb46a409142762972",
+          "file": "Minimax-h3_Singularity_ref2va_v1.3_int8.safetensors"
+        }
+      ]
+    },
+    {
+      "id": "minimax_h3_ref2v_turbo_4step_v0_1",
+      "version": "e5eb578a8929",
+      "platform": "any",
+      "kind": "model",
+      "license": "minimax-h3-community-license-agreement",
+      "path": "loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+      "files": [
+        {
+          "name": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+          "size": 1956193000,
+          "sha256": "5b9ab5ade15d0775676d01a907268a69a1468dc6033b3b0d3ded5502f3ebb84c"
+        }
+      ],
+      "sources": [
+        {
+          "type": "modelscope",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "master",
+          "file": "loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"
+        },
+        {
+          "type": "huggingface",
+          "repo": "Comfy-Org/MiniMax-H3",
+          "revision": "e5eb578a89295337b8ff433a035929ce0279e0b6",
+          "file": "loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors"
+        }
+      ]
+    }
+  ],
+  "features": [
+    {
+      "id": "runtime",
+      "components": [
+        "comfy-runtime-cu130"
+      ]
+    },
+    {
+      "id": "h3",
+      "components": [
+        "minimax_h3_fl2va_pruned_int8_convrot",
+        "qwen3vl_32b_minimax_h3_int8_convrot",
+        "minimax_h3_video_vae_int8_convrot",
+        "toonout"
+      ]
+    },
+    {
+      "id": "tela",
+      "components": [
+        "tela",
+        "ffmpeg-lgpl"
+      ]
+    },
+    {
+      "id": "tela-rtx20",
+      "components": [
+        "tela",
+        "tela-rtx20",
+        "ffmpeg-lgpl"
+      ]
+    },
+    {
+      "id": "video-tools",
+      "components": [
+        "ffmpeg-lgpl"
+      ]
+    },
+    {
+      "id": "reference-motion",
+      "components": [
+        "sdpose_wholebody_fp16",
+        "rt_detr_v4_x_hgnet_fp16",
+        "minimax_h3_fun_controlnet_union_2_0"
+      ]
+    },
+    {
+      "id": "reference-video",
+      "components": [
+        "singularity_h3_ref2va_v1_3_int8",
+        "minimax_h3_ref2v_turbo_4step_v0_1"
+      ]
+    }
+  ]
+}

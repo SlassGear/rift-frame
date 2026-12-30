@@ -14,9 +14,11 @@ from types import SimpleNamespace
 from unittest import mock
 import urllib.request
 
+from libkakunouko import KitError
+
+import support  # noqa: F401
 from rift_frame import core, generation
 from comfy_plugin import plugin
-from rift_frame.studio.messages import Notice
 from rift_frame.studio import install, runtime, worker
 
 
@@ -70,16 +72,14 @@ class WorkerShutdownTest(unittest.TestCase):
         self.studio = worker.Studio(self.root / "studio")
         self.addCleanup(self.studio.close)
 
-    def test_a_failed_download_is_a_translated_notice_that_names_the_reason(self):
-        self.studio.models.select(self.root)
-        with mock.patch.object(install.setup, "models", return_value=[dict(
-                id="new", repo="a/b", revision="rev", file="new.bin", subdir="vae", size=3, sha256="0" * 64)]), \
-                mock.patch.object(install.urllib.request, "urlopen", side_effect=ConnectionRefusedError("refused")):
-            for method in ("models.download", "tela.install"):
-                with self.subTest(method), self.assertRaises(Notice) as raised:
-                    self.studio.handle(method, {})
-                self.assertEqual(raised.exception.key, "setup.network")
-                self.assertIn("refused", raised.exception.values["detail"])
+    def test_closing_ends_a_download_and_the_connection_to_kakunouko(self):
+        kit = self.studio.components.kit
+        self.studio.close()
+        with self.assertRaises(KitError) as closed:
+            kit.status("h3")
+        self.assertEqual(closed.exception.key, "kit.gone")
+        with self.assertRaises(KitError):
+            self.studio.components.kit
 
     def test_close_releases_all_open_project_databases(self):
         stores = []
@@ -127,11 +127,11 @@ class WorkerShutdownTest(unittest.TestCase):
                 waiting = self.studio.start_job(new, "pixels", {"label": "still queued"})
                 self.assertEqual(self.studio.prepare_exit(), {"busy": True})
                 self.studio.abort_exit()
-                self.assertTrue(self.studio.admit("models.select"))
+                self.assertTrue(self.studio.admit("kit.call"))
                 finish.set()
                 self.assertTrue(poll(lambda: original.job(job)["state"] == "done"))
                 self.assertEqual(self.studio.prepare_exit(), {"busy": True})
-                self.studio.request_finished("models.select")
+                self.studio.request_finished("kit.call")
                 self.studio.abort_exit()
                 self.assertTrue(poll(lambda: not self.studio.running_job))
                 self.assertEqual(self.studio.prepare_exit(), {"busy": False})
@@ -255,16 +255,6 @@ class WorkerShutdownTest(unittest.TestCase):
             self.assertIsInstance(errors[0], InterruptedError)
             self.assertEqual(install.read_json(attempt / "job.json")["submission_attempts"], 0)
             client.return_value.request.assert_not_called()
-
-    def test_model_resume_partial_survives_shutdown(self):
-        path = self.root / "candidate.pth"
-        data = b"existing"
-        partial = path.with_suffix('.pth.part')
-        partial.write_bytes(data)
-        with self.assertRaises(InterruptedError):
-            install.download("https://example.invalid/file", path, 999, "a" * 64, cancelled=lambda: True)
-        self.assertEqual(partial.read_bytes(), data)
-        self.assertFalse(path.exists())
 
 
 class BridgeShutdownTest(unittest.IsolatedAsyncioTestCase):

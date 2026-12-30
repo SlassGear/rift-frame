@@ -1,4 +1,5 @@
 import {useState, type FormEvent} from 'react';
+import {bytes} from '@slassgear/libkakunouko-react';
 import {DownloadIcon, Settings2Icon} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Checkbox} from '@/components/ui/checkbox';
@@ -7,8 +8,9 @@ import {Label} from '@/components/ui/label';
 import {NativeSelect} from '@/components/ui/native-select';
 import {RadioGroup, RadioGroupItem} from '@/components/ui/radio-group';
 import {translate, useI18n, type Issue, type MessageKey, type Problem} from './i18n';
+import {problemText, taskProgress, useEnvironmentState} from './environment';
 import {IssueText} from './issue';
-import {formatBytes} from './setup-guide';
+import {ProgressLine} from './setup-guide';
 import type {ActionNode, Engine, EngineState, Invoke, MotionCommon, Project, State} from './types';
 
 const engines: Engine[] = ['comfyui','tela','api'];
@@ -38,7 +40,21 @@ export function apiIssue(action:ActionNode, project:Project, engine?:EngineState
   return undefined;
 }
 
-function ApiSettings({engine,run,background,busy,locked}:{engine:EngineState;run:Invoke;background:Invoke;busy:boolean;locked:boolean}) {
+/** Downloads one feature where its absence is explained, with the progress in place of the button. */
+function Install({feature,state,label}:{feature:string;state:State;label:string}) {
+  const {t,locale}=useI18n();
+  const {env,now}=useEnvironmentState(state);
+  if(!env||!now)return null;
+  if(now.task?.name==='install'&&now.task.feature===feature)
+    return <ProgressLine progress={{...taskProgress(now.task.progress),cancellable:!now.task.stopping}} onCancel={()=>env.cancel()}/>;
+  return <>
+    <Button size="sm" disabled={!!now.task} title={now.task?t('error.setupBusy'):undefined}
+      onClick={()=>void env.install(feature)}><DownloadIcon aria-hidden/>{label}</Button>
+    {now.failure?.feature===feature&&<p role="alert" className="notice">{problemText(now.failure.problem,locale)}</p>}
+  </>;
+}
+
+function ApiSettings({engine,state,run,locked}:{engine:EngineState;state:State;run:Invoke;locked:boolean}) {
   const {t}=useI18n();
   const [key,setKey]=useState('');
   const [address,setAddress]=useState<string>();
@@ -91,15 +107,14 @@ function ApiSettings({engine,run,background,busy,locked}:{engine:EngineState;run
         onCheckedChange={value=>void run('engine.select',{api_publish:value===true})}/>
       <span><strong>{t('engine.apiPublish')}</strong><small>{t('engine.apiPublishHelp')}</small></span>
     </Label>}
-    {!engine.api.tools_ready&&<div className="inline wrap"><p role="status">{t('h3Setup.apiToolsMissing')}</p>
-      <Button size="sm" disabled={busy} onClick={()=>void background('api.tools')}>
-        <DownloadIcon aria-hidden/>{t('engine.telaToolsDownload',{size:formatBytes(engine.api.tools_size)})}</Button></div>}
+    {!engine.api.tools_ready&&<div className="engine-install"><p role="status">{t('h3Setup.apiToolsMissing')}</p>
+      <Install feature="video-tools" state={state} label={t('engine.telaToolsDownload',{size:bytes(engine.api.tools_size)})}/></div>}
     <small>{t(provider.id==='custom'?'engine.apiLimitsCustom':provider.anchor_end?'engine.apiLimits':'engine.apiLimitsFirst',{seconds:provider.anchor_end
       ?`${provider.durations[0]}–${provider.durations[provider.durations.length-1]}`:provider.durations.join(' / ')})}</small>
   </div>;
 }
 
-export function EngineSection({state,run,background,busy}:{state:State;run:Invoke;background:Invoke;busy:boolean}) {
+export function EngineSection({state,run,busy}:{state:State;run:Invoke;busy:boolean}) {
   const {t}=useI18n();
   const engine=state.engine;
   // Most people keep ComfyUI, so the choice starts folded unless tela is already in use.
@@ -111,7 +126,7 @@ export function EngineSection({state,run,background,busy}:{state:State;run:Invok
     onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary><Settings2Icon aria-hidden/><span id="engine-title">{t('engine.title')}</span>
       <small>{t(`engine.${engine.engine}`)}</small></summary>
-    <RadioGroup value={engine.engine} disabled={locked} aria-labelledby="engine-title" className="bundle-mode"
+    <RadioGroup value={engine.engine} disabled={locked} aria-labelledby="engine-title" className="engine-choice"
       onValueChange={value=>void run('engine.select',{engine:value})}>
       {engines.map(name=><Label key={name} htmlFor={`engine-${name}`} data-selected={engine.engine===name}>
         <RadioGroupItem id={`engine-${name}`} value={name}/>
@@ -119,18 +134,17 @@ export function EngineSection({state,run,background,busy}:{state:State;run:Invok
       </Label>)}
     </RadioGroup>
     {!state.models.selectable&&!busy&&<p className="blocked-hint" role="status">{t('h3Setup.configurationBusy')}</p>}
-    {engine.engine==='api'&&<ApiSettings engine={engine} run={run} background={background} busy={busy} locked={locked}/>}
+    {engine.engine==='api'&&<ApiSettings engine={engine} state={state} run={run} locked={locked}/>}
     {tela&&<div className="engine-tela">
       {/* An install from 0.4.0 has the engine but not the FFmpeg tools tela reads pictures with; only those download. */}
       {engine.tela.issue?<p className="blocked-hint" role="status">{translate(t,engine.tela.issue)}</p>:
       <p role="status">{engine.tela.ready?t(engine.tela.development?'engine.telaDevelopment':'engine.telaInstalled',
-        {version:engine.tela.version,path:engine.tela.path}):
+        {version:engine.tela.version,path:engine.tela.path??''}):
         engine.tela.engine_ready?t('engine.telaToolsMissing'):t('engine.telaMissing',{version:engine.tela.version})}</p>}
       {engine.tela.beta&&<p className="blocked-hint warn">{t('engine.telaBeta',{gpu:engine.tela.gpu??''})}</p>}
-      {!engine.tela.ready&&!engine.tela.issue&&<div className="inline wrap">
-        <Button size="sm" disabled={busy} onClick={()=>void background('tela.install')}>
-          <DownloadIcon aria-hidden/>{t(engine.tela.engine_ready?'engine.telaToolsDownload':'engine.telaDownload',
-            {size:formatBytes(engine.tela.size)})}</Button>
+      {!engine.tela.ready&&!engine.tela.issue&&<div className="engine-install">
+        <Install feature={engine.tela.engine_ready?'video-tools':engine.tela.feature} state={state}
+          label={t(engine.tela.engine_ready?'engine.telaToolsDownload':'engine.telaDownload',{size:bytes(engine.tela.size)})}/>
         <small>{t('engine.telaBundle')}</small>
       </div>}
       <Label htmlFor="engine-spark" className="engine-spark">

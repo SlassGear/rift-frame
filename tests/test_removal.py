@@ -8,6 +8,7 @@ import unittest
 
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame.studio import canvas, motion, pixels, project, shares
 from rift_frame.studio.messages import Notice
 from rift_frame.studio.postprocess import project as post_project

@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame import core, reference
 from rift_frame.studio import intake, references
 from test_references import ReferenceCase, digest

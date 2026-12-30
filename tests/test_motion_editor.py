@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
+import support  # noqa: F401
 from rift_frame import core, workflow
 from rift_frame.studio import motion, runtime
 from rift_frame.studio.messages import Notice

@@ -9,6 +9,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame.studio import pixel_qa, pixels
 from rift_frame.studio.postprocess import engine as pp
 

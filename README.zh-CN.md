@@ -75,7 +75,7 @@
 - **内置 ToonOut + SG-02 宿主无缝抠图**：GPU 环境下可自动 ToonOut 去背并做暗边保护修复；也可一键以宿主模式唤起 [**SG-02 Null Matte**](https://github.com/SlassGear/null-matte) 序列帧抠图工坊，手动取色或保留半透明特效后无缝回传为新版本（无需 GPU）。
 - **参考视频动作驱动**：支持从参考视频提取骨骼（RT-DETR / SDPose / FunControlNet）或使用参考视频直驱（`Singularity Ref2VA`），并支持半速**去拖影**。
 - **真像素加工、抽帧与色板后处理**：统一锚点与支点，支持 `64×64` / `128×128` / `256×256` 输出与**原始尺寸（裁切区域）**高清 2D 导出；可选非破坏式抽帧，以更少的帧做出传统像素动画的停顿感，并可在内嵌的 [**SG-06 Beat Cel**](https://github.com/SlassGear/beat-cel) 像素动画节拍台里逐帧调整和修补像素；内置纯 NumPy 色板归并、吸管保留规则与实时前后对比。
-- **离线优先与平滑升级**：在线案例库的示例下载一次后离线可用（无需 GPU 即可预览、加工与导出）；从 H3 Character Studio `0.8.0` 及更早版本升级时，首次启动自动把旧的数据文件夹整体搬到 Rift Frame 名下，偏好、约 50 GB 模型权重的目录设置和 tela 全部保留，权重无需重新下载（GPU 运行包按版本固定，按提示重新下载或导入新版离线包即可）。
+- **离线优先与平滑升级**：在线案例库的示例下载一次后离线可用（无需 GPU 即可预览、加工与导出）；从 H3 Character Studio `0.8.0` 及更早版本升级时，首次启动自动把旧的数据文件夹整体搬到 Rift Frame 名下，偏好、约 50 GB 模型权重的目录设置和 tela 全部保留，权重无需重新下载（GPU 运行包独立于应用版本，内容有变化时才需要重新下载）。
 - **中英文双语与可选 SlassGear 暗色主题**：设置内支持即时切换 `English` / `简体中文`，提供跟随系统、明亮、暗黑与深炭底 `#14171D` + 板岩面板 `#252A34` + 绯红 `#F43F5E` 的 SlassGear 工业暗色主题及动态矢量 VI。
 
 ---
@@ -106,8 +106,8 @@
    - Linux x64：`Rift-Frame-<version>-linux-x64.AppImage`（或无 FUSE 环境使用 `.tar.gz`）
 2. **零 GPU 体验示例**：打开软件后在首页案例库打开一个在线案例的示例，成片已经做好，沿画布顶部引导条体验加工与导出。
 3. **准备本地生成引擎（NVIDIA GPU）**：点击顶栏引擎状态灯（`ComfyUI / tela`）进入设置：
-   - **离线包导入（推荐）**：选择离线包内的 `rift-frame-offline-*.json`，支持「复制到模型目录」或「原地使用」。
-   - **联网补齐**：在设置内一键续传下载缺失的运行包与模型权重（模型依次尝试 ModelScope、`hf-mirror` 和 Hugging Face，运行包先走国内镜像再回到 GitHub，所有文件均做固定 SHA-256 校验）。
+   - **离线包导入（推荐）**：选择离线包的文件夹，可以复制模型，也可以直接使用离线包里的模型。
+   - **联网补齐**：在设置内一键续传下载缺失的运行包与模型权重（模型依次尝试 ModelScope、`hf-mirror` 和 Hugging Face，运行包先走国内镜像再回到 GitHub，所有文件均做固定 SHA-256 校验）。权重和运行包与其他 SG 工具共用，存放位置可以更改。
    - **从 H3 Character Studio 升级**：首次启动时自动搬迁旧数据。Windows 上旧版不会被自动卸载，确认 Rift Frame 能打开后到「设置 → 应用」卸载 H3 Character Studio 即可，详见[桌面版手册](docs/desktop.md#从-h3-character-studio-升级)。
 4. **导出游戏资源**：在项目导出卡一键导出透明 PNG 序列、图集 PNG、无损透明动态 WebP、`character.json`、逐段 `metadata.json` 与 `SHA256SUMS.txt`。
 
@@ -169,7 +169,7 @@ rift-frame --help
 | 能力 | 桌面版自带 | `uv` 安装 |
 | --- | --- | --- |
 | 项目、加工、导出、外部 H3 API | ✓ | ✓ |
-| 在线安装 GPU 运行包 | ✓ | 复用桌面版已装好的运行包，或用 `rift-frame setup runtime` 指定本地环境 |
+| 安装权重和 GPU 运行包 | ✓ | 需要 [kakunouko](https://github.com/SlassGear/kakunouko/releases) 程序在 PATH 里 |
 | 法线、交付包等需要 OpenCV 的批处理命令 | — | ✓ |
 
 桌面版的每项功能都有对应命令，用法和约定见 [命令行手册](docs/cli.md)。

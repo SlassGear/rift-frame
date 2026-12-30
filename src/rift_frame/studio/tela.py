@@ -118,14 +118,20 @@ def library_name():
     return "tela.dll" if os.name == "nt" else "libtela.so"
 
 
-def library_path(root):
-    """Locate libtela inside an unpacked tela release (lib/ on Linux, bin/ on Windows)."""
-    root = Path(root)
+def find_library(root):
+    """libtela inside an unpacked tela release (lib/ on Linux, bin/ on Windows), or None."""
     for folder in ("bin", "lib") if os.name == "nt" else ("lib",):
-        path = root / folder / library_name()
+        path = Path(root) / folder / library_name()
         if path.is_file():
             return path
-    raise ValueError(f"No {library_name()} in the tela engine folder {root}")
+    return None
+
+
+def library_path(root):
+    path = find_library(root)
+    if not path:
+        raise ValueError(f"No {library_name()} in the tela engine folder {root}")
+    return path
 
 
 def use_utf8_paths():
@@ -145,13 +151,21 @@ def use_utf8_paths():
     return crt.setlocale(lc_ctype, b".UTF-8") is not None
 
 
-def load(root):
-    path = library_path(root)
+CUDA_LIBRARIES = ("cudart64_12.dll", "cublasLt64_12.dll") if os.name == "nt" else ("libcudart.so.12", "libcublasLt.so.12")
+
+
+def load(root, library=None):
+    """Load libtela from an unpacked release, or `library`, another build of it, with the rest of that release."""
+    folder = library_path(root).parent
     use_utf8_paths()
     if os.name == "nt":
         # The CUDA runtime and cuBLASLt sit beside the engine DLL.
-        os.add_dll_directory(str(path.parent))
-    lib = ctypes.CDLL(str(path))
+        os.add_dll_directory(str(folder))
+    if library:
+        # Both systems take a library that is already loaded under the name another one asks for.
+        for name in CUDA_LIBRARIES:
+            ctypes.CDLL(str(folder / name))
+    lib = ctypes.CDLL(str(library or folder / library_name()))
     lib.tela_abi_version.restype = ctypes.c_uint32
     for name in ("tela_inputs_bytes", "tela_outputs_bytes", "tela_picture_bytes", "tela_video_bytes",
                  "tela_progress_event_bytes", "tela_audio_ref_bytes"):
@@ -304,8 +318,8 @@ def rgb_array(image):
 class Engine:
     """One loaded tela engine. Weights stay resident between renders when the options keep the same files."""
 
-    def __init__(self, root, rows, progress=None):
-        self.lib = load(root)
+    def __init__(self, root, rows, progress=None, library=None):
+        self.lib = load(root, library)
         self.progress = progress
         self.callback = PROGRESS(self.on_progress)  # kept alive for the engine's lifetime
         self.handle = self.lib.tela_open_ex(self.encode(rows), len(rows), self.callback, None)
@@ -374,11 +388,3 @@ class Engine:
         if self.handle:
             self.lib.tela_close(self.handle)
             self.handle = None
-
-
-def platform_archive():
-    if sys.platform.startswith("linux"):
-        return "tela-linux-x86_64.tar.gz"
-    if os.name == "nt":
-        return "tela-windows-x86_64.zip"
-    raise ValueError("tela supports Linux and Windows x64")

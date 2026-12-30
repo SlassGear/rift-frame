@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   native:
-    name: ${{ matrix.os }} installer, runtime and release download
+    name: ${{ matrix.os }} installer and release download
     strategy:
       fail-fast: false
       matrix:
@@ -45,38 +45,20 @@ jobs:
       - name: Install build tools and check Python regressions
         run: |
           python -m pip install uv==0.9.28 .
+          python desktop/package.py kit
           python -m unittest discover -s tests -q
-      - name: Build native runtime pack
-        run: |
-          mkdir -p desktop/release
-          python desktop/package.py runtime --output desktop/release --cache "$RUNNER_TEMP/studio-build"
       - name: Build locked renderer and stage standalone resources
         run: |
           npm --prefix desktop ci
           npm --prefix desktop run build
-          python desktop/package.py desktop --output desktop/resources --cache "$RUNNER_TEMP/studio-build" --runtime-manifest desktop/release/h3-runtime-"$RELEASE_TAG"-${{ matrix.os }}-x64-cu130.json
-      - name: Verify actual offline runtime import
+          python desktop/package.py desktop --output desktop/resources --cache "$RUNNER_TEMP/studio-build"
+      - name: Install the pinned runtime and FFmpeg like the app does and start ComfyUI on CPU
         run: |
           worker=desktop/resources/python/bin/python3
           if [ '${{ matrix.os }}' = windows ]; then worker=desktop/resources/python/python.exe; fi
           export PYTHONPATH="$PWD/desktop/resources/source"
-          "$worker" -B desktop/verify_runtime.py desktop/release/h3-runtime-"$RELEASE_TAG"-${{ matrix.os }}-x64-cu130.json
-      - name: Verify the FFmpeg tools tela runs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          lock=src/rift_frame/data/tela.lock.json
-          name=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['ffmpeg']['assets']['${{ matrix.os }}-x64']['name'])" "$lock")
-          build=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['ffmpeg']['build'].rsplit('/', 1)[1])" "$lock")
-          mkdir "$RUNNER_TEMP/ffmpeg"
-          # The release draft carries the re-hosted copy; before it is uploaded, use the original build.
-          gh release download "$RELEASE_TAG" --pattern "$name" --dir "$RUNNER_TEMP/ffmpeg" \
-            || gh release download "$build" -R BtbN/FFmpeg-Builds --pattern "$name" --dir "$RUNNER_TEMP/ffmpeg"
-          worker=desktop/resources/python/bin/python3
-          if [ '${{ matrix.os }}' = windows ]; then worker=desktop/resources/python/python.exe; fi
-          export PYTHONPATH="$PWD/desktop/resources/source"
-          "$worker" -B desktop/verify_tela_tools.py "$RUNNER_TEMP/ffmpeg/$name"
+          "$worker" -B desktop/verify_runtime.py
+          "$worker" -B desktop/verify_tela_tools.py
       - name: Build installer
         run: npm --prefix desktop run pack
         env:
@@ -96,8 +78,8 @@ jobs:
           asset_os="$os"
           if [ "$os" = windows ]; then asset_os='win'; fi
           mkdir "$RUNNER_TEMP/studio-delivery"
-          sha256sum desktop/release/Rift-Frame-*-$asset_os-x*64.* desktop/release/h3-runtime-*-$os-x64-cu130.* | sed 's,desktop/release/,,' > "desktop/release/SHA256SUMS-$os.txt"
-          gh release upload "$RELEASE_TAG" desktop/release/Rift-Frame-*-$asset_os-x*64.* desktop/release/h3-runtime-*-$os-x64-cu130.* "desktop/release/SHA256SUMS-$os.txt" --clobber
+          sha256sum desktop/release/Rift-Frame-*-$asset_os-x*64.* | sed 's,desktop/release/,,' > "desktop/release/SHA256SUMS-$os.txt"
+          gh release upload "$RELEASE_TAG" desktop/release/Rift-Frame-*-$asset_os-x*64.* "desktop/release/SHA256SUMS-$os.txt" --clobber
           gh release download "$RELEASE_TAG" --pattern "Rift-Frame-*-$asset_os-x*64.*" --pattern "SHA256SUMS-$os.txt" --dir "$RUNNER_TEMP/studio-delivery"
           (cd "$RUNNER_TEMP/studio-delivery" && grep 'Rift-Frame-' "SHA256SUMS-$os.txt" | sha256sum -c -)
           echo 'downloaded=true' >> "$GITHUB_OUTPUT"

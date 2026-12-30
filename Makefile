@@ -2,6 +2,7 @@ PYTHON ?= python3.12
 .PHONY: bootstrap install test wheel dev
 bootstrap: install
 	npm --prefix desktop ci
+	.venv/bin/python desktop/package.py kit
 install:
 	$(PYTHON) -m venv .venv
 	.venv/bin/python -m pip install .

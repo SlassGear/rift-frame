@@ -11,6 +11,7 @@ import unittest
 
 import yaml
 
+import support  # noqa: F401
 from rift_frame.studio import resources
 from test_cli_parity import ALL, STANDALONE
 

@@ -11,6 +11,7 @@ import zipfile
 
 from PIL import Image, ImageDraw
 
+import support  # noqa: F401
 from rift_frame import core
 from rift_frame.studio import library, motion, pixels, project, references, shares
 from rift_frame.studio.messages import Notice

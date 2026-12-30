@@ -11,6 +11,7 @@ const { PROBE_CHILD, moveUserData } = require('./legacy-migration.cjs');
 const { commandLineTool } = require('./cli-install.cjs');
 const { webTool } = require('./tool-window.cjs');
 const postprocess = require('./postprocess-host.cjs');
+const { appUpdates } = require('./updates.cjs');
 
 // The downloads anchor slassgear.com publishes for SG-01; links to it are already out in the wild.
 const offlineDownloads = 'https://slassgear.com/downloads/#h3-character-studio';
@@ -22,14 +23,19 @@ const ops = new Set([
   'state', 'project.open', 'project.new', 'project.save', 'project.position',
   'image.check', 'image.import', 'image.identity', 'image.master', 'image.clearMaster', 'image.fit', 'image.ownCharacter', 'h3.enqueueNodes', 'h3.recipe', 'h3.details', 'h3.previewPrompt', 'versions.compare', 'h3.check', 'source.import',
   'pixels.enqueue', 'pixels.edge_failure', 'sprites.export', 'queue.pause', 'queue.cancel', 'queue.retry', 'queue.restart', 'queue.history', 'queue.archive', 'project.hide', 'take.delete',
-  'native.open', 'native.resume', 'models.select', 'models.download', 'pack.install', 'runtime.select', 'runtime.auto',
-  'bundle.inspect', 'bundle.install', 'h3.prepare', 'engine.select', 'tela.install', 'api.key', 'api.tools', 'setup.cancel', 'setup.sources', 'source.matte_export', 'source.matte_import',
+  'native.open', 'native.resume', 'runtime.select', 'runtime.auto',
+  'engine.select', 'api.key', 'source.matte_export', 'source.matte_import',
   'matting.update', 'cadence.update', 'update.check',
   'cadence.set', 'cadence.override', 'cadence.frames', 'cadence.export', 'cadence.import',
   'library.refresh', 'library.open', 'library.export', 'library.cancel', 'library.save', 'library.import', 'library.update', 'library.remove',
   'motionRef.import', 'motionRef.update', 'motionRef.extract', 'motionRef.approve', 'motionRef.remove', 'motionRef.retryPreview',
-  'models.groups', 'models.optionalDownload', 'models.optionalChoose',
   ...postprocess.ops,
+]);
+
+// What the page for models and components may ask of kakunouko, through the worker.
+const KIT_OPS = new Set([
+  'status', 'install', 'repair', 'model.choose', 'locations.get', 'locations.check', 'locations.set', 'locations.move',
+  'mirrors.get', 'mirrors.set', 'bundle.inspect', 'bundle.import', 'bundle.create', 'usage', 'clean', 'checkup', 'diagnostics',
 ]);
 
 // `stream` lets <video> seek in clip previews; see videoResponse.
@@ -37,7 +43,7 @@ protocol.registerSchemesAsPrivileged([{scheme: 'studio-asset', privileges: {stan
   // The matting workshop and the timing editor need fetch, module workers and WASM from its own origin.
   {scheme: 'h3tool', privileges: {standard: true, secure: true, supportFetchAPI: true, stream: true}}]);
 app.setName('Rift Frame');
-let win, worker, prefs, exitFlow, matting, timing, commandLine;
+let win, worker, prefs, exitFlow, matting, timing, commandLine, updates;
 
 // net.fetch of a file: URL ignores Range, and a video element cannot seek without it.
 function videoResponse(file, request) {
@@ -98,15 +104,16 @@ function launchWorker() {
   }
   if (process.env.RIFT_FRAME_UPDATE_URL) args.push('--update-url', process.env.RIFT_FRAME_UPDATE_URL);
   if (process.env.RIFT_FRAME_NO_ONLINE_LIBRARY === '1') args.push('--no-online-library');
-  if (app.isPackaged) args.push('--runtime-pin', path.join(bundle, 'runtime-pin.txt'));
-  else {
+  if (!app.isPackaged) {
     args.push('--dev-root', repo);
     // A request field the command line does not know fails here, and so in the desktop tests.
     args.push('--strict-params');
     if (process.env.RIFT_FRAME_DEV_RUNTIME) args.push('--dev-runtime', process.env.RIFT_FRAME_DEV_RUNTIME);
   }
   const env = {...process.env, PYTHONPATH: app.isPackaged ? path.join(bundle, 'source') : path.join(repo, 'src'),
-    PYTHONUTF8: '1', PYTHONNOUSERSITE: '1', PYTHONIOENCODING: 'utf-8'};
+    PYTHONUTF8: '1', PYTHONNOUSERSITE: '1', PYTHONIOENCODING: 'utf-8',
+    // Other SG tools and kakunouko see from this which app uses a component.
+    ...(app.isPackaged ? {RIFT_FRAME_APP: process.env.APPIMAGE || process.execPath} : {})};
   for (const key of ['PYTHONHOME', 'PYTHONSTARTUP', 'VIRTUAL_ENV', 'CONDA_PREFIX']) delete env[key];
   const child = worker = spawn(executable, args, {cwd: home, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: !windows});
   const log = createWriteStream(path.join(home, 'worker.log'), {flags: 'a'});
@@ -143,9 +150,16 @@ function launchWorker() {
       }
       const waiter = pending.get(msg.id);
       if (!waiter) return;
+      if (msg.progress) {
+        waiter.progress?.(msg.progress);
+        return;
+      }
       pending.delete(msg.id);
       clearTimeout(waiter.timer);
-      if ('error' in msg) waiter.reject(new StudioError(msg.notice?.key ?? 'error.operation', msg.error, msg.notice?.values));
+      if ('error' in msg) {
+        const error = new StudioError(msg.notice?.key ?? 'error.operation', msg.error, msg.notice?.values);
+        waiter.reject(Object.assign(error, {problem: msg.problem, notice: msg.notice}));
+      }
       else waiter.resolve(msg.result);
     } catch (error) {
       log.write(`Invalid worker response: ${error.name}\n`);
@@ -190,8 +204,7 @@ async function call(method, params, controlTimeout = 0) {
   }
   const request = wireRequest(id, method, params);
   if (Buffer.byteLength(request) > maxRequest) return Promise.reject(new StudioError('error.requestTooLarge'));
-  const timeout = controlTimeout || (/^(models\.|pack\.|bundle\.install$|h3\.prepare$)/.test(method) ? 12 * 60 * 60 * 1000 :
-    ['sprites.export','library.open','library.export','library.save','library.import'].includes(method) ? 60 * 60 * 1000 :
+  const timeout = controlTimeout || (['sprites.export','library.open','library.export','library.save','library.import'].includes(method) ? 60 * 60 * 1000 :
     /^(source\.matte_|cadence\.(export|import)$)/.test(method) ? 10 * 60 * 1000 : 1000 * 150);
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -201,6 +214,23 @@ async function call(method, params, controlTimeout = 0) {
     pending.set(id, {resolve, reject, timer});
     worker.stdin.write(request);
   });
+}
+
+/** A call to kakunouko through the worker. It takes as long as it takes; `begun` learns the id that cancels it. */
+async function kitCall(method, params, {progress, begun} = {}) {
+  await started;
+  if (exitFlow) throw new StudioError('exit.wait');
+  if (!alive() || !worker.stdin.writable) throw new StudioError('error.offline');
+  const id = ++next;
+  begun?.(id);
+  try {
+    return await new Promise((resolve, reject) => {
+      pending.set(id, {resolve, reject, progress});
+      worker.stdin.write(wireRequest(id, 'kit.call', {method, params}));
+    });
+  } catch (error) {
+    throw Object.assign(error, error.problem && {key: error.problem.key, values: error.problem.values});
+  }
 }
 
 function forceTree() {
@@ -226,6 +256,11 @@ function waitForWorker(milliseconds) {
 }
 
 async function stopWorker(unresponsive, confirmed) {
+  await endWorker(unresponsive, confirmed);
+  app.quit();
+}
+
+async function endWorker(unresponsive, confirmed) {
   matting?.close();
   timing?.close();
   if (win && !win.isDestroyed()) win.webContents.send('studio:closing');
@@ -243,37 +278,42 @@ async function stopWorker(unresponsive, confirmed) {
     }
   }
   readyToQuit = true;
-  app.quit();
+}
+
+/** Asks about edits that are not saved. False when the user wants to stay. */
+async function settleEdits() {
+  if (invalidRaw && win && !win.isDestroyed() && !win.webContents.isCrashed()) {
+    const {response} = await dialog.showMessageBox(win, {
+      type:'warning', title:'Rift Frame', message:prefs.text('prompt.exitInvalid'),
+      buttons:[prefs.text('prompt.keepEditing'), prefs.text('edit.discard')], defaultId:0, cancelId:0, noLink:true,
+    });
+    if (response !== 1) return false;
+  }
+  if (pendingEdits && win && !win.isDestroyed() && !win.webContents.isCrashed()) {
+    const choice = await confirmEdits();
+    if (choice === 'cancel') return false;
+    if (choice === 'save') {
+      if (pendingEdits === tooLarge) {
+        await dialog.showMessageBox(win, {type:'error', message:prefs.text('error.requestTooLarge')});
+        return false;
+      }
+      try {
+        await call('project.save', pendingEdits, 10_000);
+        pendingEdits = null;
+        win.webContents.send('studio:saved-on-close');
+      } catch {
+        await dialog.showMessageBox(win, {type:'error', message:prefs.text('error.saveBeforeClose')});
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function requestExit() {
   if (exitFlow) return;
   exitFlow = (async () => {
-    if (invalidRaw && win && !win.isDestroyed() && !win.webContents.isCrashed()) {
-      const {response} = await dialog.showMessageBox(win, {
-        type:'warning', title:'Rift Frame', message:prefs.text('prompt.exitInvalid'),
-        buttons:[prefs.text('prompt.keepEditing'), prefs.text('edit.discard')], defaultId:0, cancelId:0, noLink:true,
-      });
-      if (response !== 1) return;
-    }
-    if (pendingEdits && win && !win.isDestroyed() && !win.webContents.isCrashed()) {
-      const choice = await confirmEdits();
-      if (choice === 'cancel') return;
-      if (choice === 'save') {
-        if (pendingEdits === tooLarge) {
-          await dialog.showMessageBox(win, {type:'error', message:prefs.text('error.requestTooLarge')});
-          return;
-        }
-        try {
-          await call('project.save', pendingEdits, 10_000);
-          pendingEdits = null;
-          win.webContents.send('studio:saved-on-close');
-        } catch {
-          await dialog.showMessageBox(win, {type:'error', message:prefs.text('error.saveBeforeClose')});
-          return;
-        }
-      }
-    }
+    if (!await settleEdits()) return;
     const activity = await call('shutdown.prepare', {}, 1900).catch(() => ({busy: Boolean(alive()), unresponsive:true}));
     let confirmed = false;
     if (activity.busy && win && !win.isDestroyed()) {
@@ -308,6 +348,32 @@ async function confirmEdits() {
     defaultId:0, cancelId:2, noLink:true,
   });
   return ['save','discard','cancel'][response] ?? 'cancel';
+}
+
+/** Restarts into the update once no task runs, and no unsaved edit would be lost. */
+async function installUpdate() {
+  if (exitFlow || !await settleEdits()) return;
+  pendingEdits = null;
+  invalidRaw = false;
+  try {
+    await updates.installAndRestart();
+  } catch (error) {
+    console.error('Update failed:', error.message);
+    // Without its worker the window is of no use any more.
+    if (readyToQuit) {
+      app.relaunch();
+      app.quit();
+    }
+  }
+}
+
+/** Why the update has to wait. Once it need not, the worker starts no new task. */
+async function busyWork() {
+  if (pendingEdits || invalidRaw) return 'edits';
+  const activity = await call('shutdown.prepare', {}, 1900).catch(() => ({busy: Boolean(alive())}));
+  if (!activity.busy) return null;
+  await call('shutdown.abort', {}, 1800).catch(() => {});
+  return 'task';
 }
 
 function checkSender(event) {
@@ -374,6 +440,38 @@ function startApp() {
     } catch (error) {
       return {ok: false, issue: error.issue ?? {key: 'error.operation', detail: error.message}};
     }
+  });
+  // Calls of the page for models and components, by the number the page gave them. Electron drops the fields of
+  // errors, so a problem goes back as a plain object.
+  const kitCalls = new Map();
+  ipcMain.handle('studio:kit', async (event, number, method, params) => {
+    checkSender(event);
+    if (!KIT_OPS.has(method) || !params || typeof params !== 'object') throw new Error('Invalid Studio request');
+    const sender = event.sender;
+    try {
+      const result = await kitCall(method, params, {begun: id => kitCalls.set(number, id),
+        progress: step => sender.isDestroyed() || sender.send('studio:kit-progress', number, step)});
+      return {result};
+    } catch (error) {
+      return {problem: error.problem ?? {key: 'app.failed', detail: error.message}, notice: error.problem ? error.notice : error.issue};
+    } finally {
+      kitCalls.delete(number);
+    }
+  });
+  ipcMain.on('studio:kit-cancel', (event, number) => {
+    if (!win || event.sender !== win.webContents || !kitCalls.has(number) || !worker?.stdin.writable) return;
+    // The cancelled call itself answers.
+    worker.stdin.write(JSON.stringify({method: 'kit.cancel', params: {id: kitCalls.get(number)}}) + '\n');
+  });
+  updates = appUpdates({kitCall, busy: busyWork, shutdown: () => endWorker(false, false),
+    changed: () => win && !win.isDestroyed() && win.webContents.send('studio:update-changed')});
+  // The same age as the check of the website (update-notice.tsx).
+  if (updates && prefs.get().updateCheck) void started.then(() => updates.check(6 * 3600));
+  ipcMain.handle('studio:update', async (event, action) => {
+    checkSender(event);
+    if (action === 'get') return updates && updates.get();
+    if (!updates || exitFlow || !['check', 'download', 'cancel', 'installAndRestart', 'prepareGoBack'].includes(action)) return;
+    await (action === 'installAndRestart' ? installUpdate() : updates[action]());
   });
   const toolHost = {call, text: key => prefs.text(key), preload: path.join(__dirname, 'tool-preload.cjs')};
   matting = webTool('matting', toolHost);
@@ -474,17 +572,24 @@ function startApp() {
       png: {properties: ['openFile'], filters: [{name: prefs.text('picker.png'), extensions: ['png']}]},
       frames: {properties: ['openFile', 'multiSelections'], filters: [{name: prefs.text('picker.frames'), extensions: ['png']}]},
       graph: {properties: ['openFile'], filters: [{name: prefs.text('picker.graph'), extensions: ['json']}]},
-      runtime: {properties: ['openFile'], filters: [{name: prefs.text('picker.runtime'), extensions: ['json']}]},
-      bundle: {properties: ['openFile'], filters: [{name: prefs.text('picker.bundle'), extensions: ['json']}]},
       beatcel: {properties: ['openFile'], filters: [{name: 'Beat Cel', extensions: ['beatcel', 'zip']}]},
       matte: {properties: ['openFile'], filters: [{name: prefs.text('picker.matte'), extensions: ['zip']}]},
       share: {properties: ['openFile'], filters: [{name: prefs.text('picker.share'), extensions: ['zip']}]},
       video: {properties: ['openFile'], filters: [{name: prefs.text('picker.video'), extensions: ['mp4', 'mov', 'webm', 'mkv', 'm4v']}]},
-      weights: {properties: ['openFile'], filters: [{name: prefs.text('picker.weights'), extensions: ['safetensors']}]},
+      // The list of an offline bundle, or weights under any name.
+      file: {properties: ['openFile']},
     }[kind];
     if (!options || !Object.hasOwn(options, 'properties')) throw new Error('Unknown picker');
     const picked = await dialog.showOpenDialog(win, options);
     return picked.canceled ? [] : picked.filePaths;
+  });
+  ipcMain.handle('studio:save-as', async (event, name) => {
+    checkSender(event);
+    if (exitFlow || typeof name !== 'string') return null;
+    const extension = path.extname(name).slice(1);
+    const picked = await dialog.showSaveDialog(win, {defaultPath: path.join(app.getPath('downloads'), path.basename(name)),
+      filters: extension ? [{name: extension.toUpperCase(), extensions: [extension]}] : []});
+    return picked.canceled || !picked.filePath ? null : picked.filePath;
   });
   win = new BrowserWindow({width: 1470, height: 960, minWidth: 1040, minHeight: 720,
     backgroundColor: windowBackground(prefs.get().theme), show: false,

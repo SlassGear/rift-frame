@@ -7,6 +7,7 @@ from unittest import mock
 
 from PIL import Image
 
+import support  # noqa: F401
 from rift_frame import core, generation, reference, workflow
 from rift_frame.studio import compare, contact_sheet, h3_api, keyframes, motion, references, runtime, shares
 from rift_frame.studio.messages import Notice
@@ -176,7 +177,7 @@ class KeyframeTests(unittest.TestCase):
         keys = self.keys((middle, None), end=end)
         attempt, frozen = self.frozen(self.take(keyframes=keys))
         runtime.equivalent_graph(attempt, self.take(keyframes=keys), frozen)
-        graph = json.loads((attempt / "workflow.api.json").read_text())
+        graph = json.loads((attempt / "workflow.api.json").read_text("utf-8"))
 
         def loaded(link):
             return graph[graph[link[0]]["inputs"]["images"][0]]["inputs"]["image"]
@@ -190,7 +191,7 @@ class KeyframeTests(unittest.TestCase):
         spec = self.take(keyframes=keys)
         attempt, frozen = self.frozen(spec, "sheet")
         runtime.equivalent_graph(attempt, spec, frozen)
-        graph = json.loads((attempt / "workflow.api.json").read_text())
+        graph = json.loads((attempt / "workflow.api.json").read_text("utf-8"))
         self.assertEqual(loaded(graph["6"]["inputs"]["ref_images.ref_image_2"]), "end-input.png")
         self.assertEqual(guides(), {0: "master.png", 28: "028-input.png", 55: "end-input.png"})
 
@@ -224,7 +225,7 @@ class KeyframeTests(unittest.TestCase):
         spec = self.take(keyframes=self.keys((middle, None), end=end))
         attempt, frozen = self.frozen(spec)
         pack = mock.Mock(version="1")
-        pack.location.return_value, pack.tools_dir.return_value = self.temp, None
+        pack.engine.return_value, pack.tools_dir.return_value = (self.temp, None), None
         request = runtime.tela_request(attempt, spec, frozen, pack, dict(engine="tela", vram_budget="auto"), MODELS)
         names = [Path(path).name for path in request["sheets"]]
         self.assertEqual(names, ["tela-reference.png", "identity.png", "tela-end.png", "tela-pose-028.png"])

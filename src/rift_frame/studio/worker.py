@@ -5,20 +5,19 @@ from contextlib import contextmanager
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import traceback
-import urllib.error
 import zipfile
 
-from .. import core, generation, reference, workflow
-from . import bundle, cadence, cadence_exchange, canvas, cli_parity, compare, estimate, tela, edge_worker, h3_api, home_lock, install, intake, keyframes, library, matte_exchange, motion, pixels, presets, project, reference_motion, references, runtime, shares, takes, updates, web_tools
+from libkakunouko import KitError
+
+from .. import core, generation, reference, setup, workflow
+from . import cadence, cadence_exchange, canvas, cli_parity, compare, components, estimate, tela, edge_worker, h3_api, home_lock, install, intake, keyframes, library, matte_exchange, motion, pixels, presets, project, reference_motion, references, runtime, shares, takes, updates, web_tools
 from ..motion_ref import graphs as motion_graphs, preview, timeline
 from . import postprocess
 from .aw import chroma, dark_edges
@@ -30,18 +29,24 @@ BACKGROUND_READS = {"state", "asset.path", "intake.asset", "matting.path", "cade
                     "h3.previewPrompt", "versions.compare", "queue.history", "library.refresh", "library.preview", "update.check", "cadence.scores"} | postprocess.BACKGROUND
 
 
+# Calls to kakunouko that change which weights or packs H3 uses, and those among them that need its files closed.
+KIT_REPLACES = {"repair", "clean", "model.choose", "locations.set", "locations.move"}
+KIT_CLOSES = {"repair", "clean", "locations.move"}
+
+
 class Studio:
     active = None
 
-    def __init__(self, home, *, manifest_sha256=None, prepare_h3=False, checkout=None, dev_runtime=None, matting=None,
+    def __init__(self, home, *, prepare_h3=False, checkout=None, dev_runtime=None, matting=None,
                  matting_url=None, cadence_tool=None, cadence_url=None, library_opener=None, online_library=True,
                  update_url=updates.UPDATE_URL, open_root=None, queue="all", strict_params=False):
         self.figures = {}  # character size by picture digest
         self.home = Path(home).resolve()
         self.home.mkdir(parents=True, exist_ok=True)
-        self.models = install.Models(self.home)
-        self.pack = install.RuntimePack(self.home, manifest_sha256)
-        self.tela = install.TelaPack(self.home)
+        self.components = components.Components(self.home)
+        self.models = components.Models(self.components)
+        self.pack = components.RuntimePack(self.components)
+        self.tela = components.TelaPack(self.components)
         # Asking the driver takes a moment; the first state waits only for what is left of it.
         threading.Thread(target=self.tela.gpu, daemon=True).start()
         self.engine = install.EngineChoice(self.home)
@@ -52,11 +57,8 @@ class Studio:
         self.library = library.Library(self.home, opener=library_opener, enabled=online_library)
         self.lock = threading.RLock()
         self.gpu = threading.RLock()
-        self.setup_lock = threading.Lock()
-        self.setup_progress = None
-        self.setup_cancel = threading.Event()
+        self.changing = False  # weights or packs are being replaced, so nothing may use them
         self.export_progress = None
-        self.sources = install.Sources(self.home)
         self.matting = web_tools.WebTool(self.home, matting, url=matting_url)
         self.cadence_tool = web_tools.WebTool(self.home, cadence_tool, kind=web_tools.CADENCE, url=cadence_url)
         self.updates = updates.UpdateCheck(self.home, update_url)
@@ -102,10 +104,17 @@ class Studio:
     def runtime_issue(self, location):
         if location and location.detail:
             return {"key": "h3Setup.invalidRuntime", "detail": location.detail}
-        return {"key": "h3Setup.devRuntime" if self.runtime.locations.allows_local else "h3Setup.runtimeMissing"}
+        if self.runtime.locations.allows_local:
+            return {"key": "h3Setup.devRuntime"}
+        return {"key": "h3Setup.runtimeAway" if self.pack.away() else "h3Setup.runtimeMissing"}
 
     @staticmethod
     def model_issue(models):
+        if models["problem"]:
+            return {"key": "h3Setup.componentsFailed", "detail": models["problem"].get("detail")}
+        if models.get("waiting"):
+            return {"key": "h3Setup.modelFolderAway" if models["waiting"]["key"] == "location.offline"
+                    else "h3Setup.modelFolderBusy", "values": {"folder": models["waiting"]["folder"]}}
         unreadable = next((file for file in models["files"] if file["status"] == "unreadable"), None)
         if unreadable:
             return {"key": "h3Setup.modelUnreadable", "values": {"model": unreadable["id"]}}
@@ -149,6 +158,8 @@ class Studio:
 
     def check_and_start_h3(self):
         install.check_stop(self.stop.is_set)
+        if self.changing:
+            return  # Asked again when that has finished.
         self.h3_status = {"phase": "checking"}
         if self.engine.get()["engine"] == "api":
             issue = self.api_issue()
@@ -197,7 +208,7 @@ class Studio:
             tools = bool(h3_api.tools(self.tela))
         except Notice:
             tools = False
-        return dict(tools_ready=tools, tools_size=self.tela.tools_asset["size"],
+        return dict(tools_ready=tools, tools_size=self.tela.tools_size(),
                     providers=[dict(id=name, has_key=bool(self.api_keys.get(name)), anchor_end=service.anchor_end,
                                     end_reference=service.end_reference,
                                     publishes_pictures=service.publishes_pictures, durations=service.durations)
@@ -206,9 +217,9 @@ class Studio:
     def probe_tela(self):
         """Load libtela and run its FFmpeg tools in a child process: a missing CUDA library, driver or tool shows
         up here, not mid-task."""
-        tools = self.tela.tools_dir()
-        result = subprocess.run([sys.executable, "-m", "rift_frame.studio.tela_worker", "--probe",
-                                 str(self.tela.location())] + ([str(tools)] if tools else []),
+        root, library = self.tela.engine()
+        result = subprocess.run([sys.executable, "-m", "rift_frame.studio.tela_worker", "--probe", str(root),
+                                 str(self.tela.tools_dir() or ""), str(library or "")],
                                 capture_output=True, encoding="utf-8", errors="replace", timeout=120,
                                 env=dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[2])),
                                 creationflags=runtime.FLAGS)
@@ -219,6 +230,8 @@ class Studio:
 
     def current_h3(self, location, models):
         status = self.h3_status
+        if status and self.changing:
+            return {"phase": "blocked", "issue": {"key": "h3Setup.changing"}}
         if status and status["phase"] != "checking" and self.engine.get()["engine"] == "api":
             issue = self.api_issue()
             return {"phase": "blocked", "issue": issue} if issue else status
@@ -240,13 +253,15 @@ class Studio:
         status = self.h3_status
         if status is None:
             return True
+        if self.changing:
+            return False
         if self.engine.get()["engine"] == "api":
             return status["phase"] == "ready" and self.api_issue() is None
         service = self.tela.ready() if self.engine.get()["engine"] == "tela" else self.runtime.running()
         return status["phase"] == "ready" and service and self.runtime.available() and self.models.inspect()["ready"]
 
     def h3_configuration_busy(self, native_active):
-        return self.running_job or native_active or (self.h3_status or {}).get("phase") in ("checking", "starting")
+        return self.changing or self.running_job or native_active or (self.h3_status or {}).get("phase") in ("checking", "starting")
 
     def can_run(self, p, task):
         if self.own_jobs is not None and task["id"] not in self.own_jobs:
@@ -298,7 +313,7 @@ class Studio:
         scheduler = getattr(self, "scheduler", None)  # the state can be read while the worker still opens a project
         # The same conditions under which `schedule` takes no task at all.
         return (bool(scheduler and scheduler.is_alive()) and not self.stop.is_set() and not self.preparing_exit
-                and not self.runtime.native_active())
+                and not self.changing and not self.runtime.native_active())
 
     def startable(self):
         """Whether the queue would take a waiting task now, as `can_run` judges it, for the estimate. Each readiness
@@ -590,7 +605,7 @@ class Studio:
         models = self.models.inspect()
         models["issue"] = self.model_issue(models)
         native_active = self.runtime.native_active()
-        models["selectable"] = not (self.setup_lock.locked() or self.h3_configuration_busy(native_active))
+        models["selectable"] = not self.h3_configuration_busy(native_active)
         return dict(project=snapshot, recent=self.recent, release=install.RELEASE.lstrip("v"),
                     library=self.library.state(), directions=runtime.DIRECTIONS, action_templates=presets.action_templates(),
                     actions=runtime.ACTIONS,
@@ -602,12 +617,11 @@ class Studio:
                                    "edge_finish_defaults": pixels.DEFAULT_EDGE_FINISH,
                                    "dark_edge_repair": dark_edges.CONTROLS},
                     pack={"ready": bool(location and location.layout), "platform": install.platform_id(),
-                          "installable": bool(self.pack.manifest_sha256),
                           "local": self.runtime.locations.allows_local, "path": str(location.path) if location else None,
                           "source": location.source if location else None},
+                    logs=[str(log) for log in (self.home / "worker.log",) if log.is_file()],
                     models=models, model_groups=self.models.groups(), h3=self.current_h3(location, models),
-                    setup_progress=self.setup_progress,
-                    sources=self.sources.get(), export_progress=self.export_progress, matting=self.matting.status(),
+                    export_progress=self.export_progress, matting=self.matting.status(),
                     cadence_tool=self.cadence_tool.status(),
                     native_active=native_active, native_issue=self.native_issue(location, models),
                     engine=dict(self.engine.get(), tela=self.tela.status(), api=self.api_status(),
@@ -737,6 +751,64 @@ class Studio:
         finally:
             self.gpu.release()
 
+    @contextmanager
+    def at_rest(self):
+        """Change what H3 loads: only while nothing uses it, and H3 is checked again afterwards."""
+        busy = Notice("h3Setup.configurationBusy", "Wait for H3 to start or the current task to finish, or return from ComfyUI")
+        if not self.gpu.acquire(blocking=False):
+            raise busy
+        try:
+            if self.h3_configuration_busy(self.runtime.native_active()):
+                raise busy
+            self.changing = True
+        finally:
+            self.gpu.release()
+        try:
+            yield
+        finally:
+            self.changing = False
+            self.wake.set()
+            self.request_h3_preparation()
+
+    def kit_call(self, method, params, progress=None, cancelled=None):
+        """One call to kakunouko from the page for models and components, or from a command."""
+        self.components.retry()
+        if method == "model.choose":
+            call = lambda: self.components.choose_model(**params, cancelled=cancelled)  # noqa: E731
+        elif method == "install":
+            call = lambda: self.components.install(params["feature"], progress, cancelled)  # noqa: E731
+        elif method == "status":
+            call = lambda: self.components.status(params["feature"])  # noqa: E731
+        else:
+            if method in ("repair", "bundle.create"):
+                self.components.before_download([params["feature"]] if method == "repair" else params.get("features") or ())
+            call = lambda: self.components.kit.call(method, progress=progress, cancelled=cancelled, **params)  # noqa: E731
+        if method in KIT_REPLACES or (method == "bundle.import" and params.get("reference")):
+            with self.at_rest():
+                if method in KIT_CLOSES and self.runtime.running():
+                    self.runtime.close()  # Its programs and weights are open files.
+                result = call()
+        else:
+            result = call()
+            if method in ("install", "bundle.import"):
+                self.request_h3_preparation()
+            if method == "bundle.create":
+                setup.write_notices(params["folder"])
+        if method in ("locations.set", "locations.move") and params["kind"] == "models" and not params.get("read_only"):
+            self.components.folder_chosen()
+        return {"warning": self.tools_from(params["path"])} if method == "bundle.import" else result
+
+    def tools_from(self, path):
+        """The workshops an offline bundle may carry. They are optional, so a fault is only a warning."""
+        folder = Path(path) if Path(path).is_dir() else Path(path).parent
+        warning = None
+        for tool in (self.matting, self.cadence_tool):
+            try:
+                tool.install_from(folder / tool.kind.folder, optional=True)
+            except Notice as error:
+                warning = {"key": error.key, "values": error.values, "detail": str(error)[:650]}
+        return warning
+
     def dispatch(self, method, args):
         if self.strict_params:
             cli_parity.check_request(method, args)
@@ -802,6 +874,10 @@ class Studio:
             self.drop_examples({"id": ident})
             return True
         if method == "h3.check":
+            try:
+                self.components.look_again()
+            except KitError:
+                pass  # The state says it.
             status = self.h3_status
             if status and status["phase"] not in ("checking", "starting"):
                 self.request_h3_preparation()
@@ -838,15 +914,6 @@ class Studio:
             return p.asset_path(args["path"]) if method == "asset.path" else self.post.frame(p, args["path"])
         if method in postprocess.GLOBAL_OPS:
             return self.post.call(method, args)
-        if method == "setup.cancel":
-            if self.setup_lock.locked() and (self.setup_progress or {}).get("cancellable", True):
-                self.setup_cancel.set()
-            return self.current()
-        if method == "setup.sources":
-            if self.setup_lock.locked():
-                raise Notice("error.setupBusy", "A setup operation is already running")
-            self.sources.set(args.get("models"), args.get("runtime"))
-            return self.current()
         if method in ("matting.path", "cadence.path"):
             tool = (self.matting if method == "matting.path" else self.cadence_tool).current()
             if not tool:
@@ -861,8 +928,6 @@ class Studio:
                 if not args.get("quiet"):
                     raise
             return self.current()
-        if method == "bundle.inspect":
-            return bundle.Bundle(args["path"]).inspect(self.models, self.pack, self.tela)
         if method == "engine.select":
             with self.gpu:
                 if self.h3_configuration_busy(self.runtime.native_active()):
@@ -876,76 +941,9 @@ class Studio:
             self.api_keys.set(args.get("provider"), args.get("key"))
             self.request_h3_preparation()
             return self.current()
-        if method == "models.groups":
-            return self.models.groups()
-        if method in ("models.select", "models.download", "pack.install", "runtime.select", "runtime.auto",
-                      "bundle.install", "h3.prepare", "tela.install", "api.tools", "models.optionalDownload", "models.optionalChoose"):
-            if not self.setup_lock.acquire(blocking=False):
-                raise Notice("error.setupBusy", "A setup operation is already running")
-            self.setup_cancel.clear()
-            cancelled = lambda: self.stop.is_set() or self.setup_cancel.is_set()
-            locked_gpu = False
-            try:
-                # Choosing or importing weights in place changes what a running H3 would load.
-                if method in ("models.select", "runtime.select", "runtime.auto", "models.optionalChoose") or (
-                        method == "bundle.install" and args.get("mode") == "reference"):
-                    locked_gpu = self.gpu.acquire(blocking=False)
-                    if not locked_gpu or self.h3_configuration_busy(self.runtime.native_active()):
-                        raise Notice("h3Setup.configurationBusy",
-                                     "Wait for H3 to start or the current task to finish, or return from ComfyUI")
-                if method not in ("models.select", "runtime.select", "runtime.auto", "models.optionalChoose"):
-                    self.setup_progress = {"key": "progress.prepareDownload"}
-                if method == "models.select":
-                    result = self.models.select(args["path"])
-                elif method == "models.optionalChoose":
-                    result = self.models.choose_file(args.get("model"), args.get("path"))
-                elif method == "models.optionalDownload":
-                    result = self.models.obtain_group(args.get("group"), self.update_setup, cancelled=cancelled,
-                                                      sources=self.sources.models())
-                elif method in ("runtime.select", "runtime.auto"):
-                    result = self.runtime.locations.select(args["path"] if method == "runtime.select" else None)
-                elif method == "models.download":
-                    result = self.models.obtain(self.update_setup, cancelled=cancelled, sources=self.sources.models())
-                elif method == "bundle.install":
-                    offline = bundle.Bundle(args["path"])
-                    result = offline.install(self.models, self.pack, self.update_setup, tela=self.tela,
-                                             mode=args.get("mode", "copy"), expected_target=args.get("expected_target"),
-                                             cancelled=cancelled)
-                    # The workshops are optional. Its result cannot invalidate or skip starting the imported H3 setup.
-                    self.update_setup({"key": "progress.finishBundle", "cancellable": False})
-                    self.request_h3_preparation()
-                    for tool in (self.matting, self.cadence_tool):
-                        try:
-                            tool.install_from(offline.folder / tool.kind.folder, optional=True)
-                        except Notice as error:
-                            result["warning"] = {"key": error.key, "values": error.values, "detail": str(error)[:650]}
-                    return result
-                elif method == "h3.prepare":
-                    result = self.prepare_online(cancelled)
-                elif method == "tela.install":
-                    result = self.tela.install(None, self.update_setup, cancelled=cancelled)
-                elif method == "api.tools":
-                    if not self.tela.tools_ready():
-                        self.tela.install_tools(None, self.update_setup, cancelled, 1, 1)
-                    result = self.api_status()
-                else:
-                    result = self.pack.install(args.get("path"), self.update_setup, cancelled=cancelled,
-                                               sources=self.sources.runtime())
-                self.request_h3_preparation()
-                return result
-            except InterruptedError as error:
-                if self.stop.is_set():
-                    raise
-                raise Notice("setup.cancelled", "Setup stopped. Downloaded parts are kept for resuming.") from error
-            except urllib.error.URLError as error:
-                detail = install.network_detail(error)
-                raise Notice("setup.network", f"Download failed: {detail}", {"detail": detail}) from error
-            finally:
-                self.setup_progress = None
-                self.setup_cancel.clear()
-                if locked_gpu:
-                    self.gpu.release()
-                self.setup_lock.release()
+        if method in ("runtime.select", "runtime.auto"):
+            with self.at_rest():
+                return self.runtime.locations.select(args["path"] if method == "runtime.select" else None)
         p = self.active
         if method == "native.resume":
             with self.gpu:
@@ -1306,9 +1304,6 @@ class Studio:
                          f"stays: {str(error)[:200]}", {"repository": state["repository"]}) from error
         core.write_json(receipt, state)
 
-    def update_setup(self, message):
-        self.setup_progress = message
-
     def recorded_prompt(self, p, job):
         """The exact prompt sent to H3, checked against the job receipt."""
         attempt = p.owned("runs", job["id"])
@@ -1348,7 +1343,7 @@ class Studio:
             info["generation"] = dict(model="MiniMax H3", seed=spec.get("seed"), prompt=self.recorded_prompt(p, job),
                                       settings={key: settings[key] for key in ("frames", "steps", "fps", "width", "height",
                                                 "sampler", "scheduler", "denoise") if key in settings},
-                                      weights=[row["id"] for row in install.setup.models() if row["id"] != "toonout"])
+                                      weights=[row["id"] for row in setup.models() if row["id"] != "toonout"])
             if origin.get("keyframes"):
                 info["generation"]["keyframes"] = [{key: row[key] for key in ("frame", "sha256")} for row in origin["keyframes"]]
             info["generation"]["engine"] = dict(name=origin.get("engine", "comfyui"),
@@ -1367,24 +1362,6 @@ class Studio:
         else:
             info["matting"] = dict(method="already-transparent", provider=origin.get("provider"))
         return info
-
-    def prepare_online(self, cancelled):
-        """Runtime first, then weights: the runtime is small and lets ToonOut-only work start sooner."""
-        location = self.runtime.locations.locate()
-        need_runtime = not (location and location.layout) and bool(self.pack.manifest_sha256)
-        need_models = not self.models.inspect()["ready"]
-        need_tela = self.engine.get()["engine"] == "tela" and not self.tela.ready()
-        steps, step = int(need_runtime) + int(need_models) + int(need_tela), 0
-        if need_tela:
-            step += 1
-            self.tela.install(None, self.update_setup, cancelled=cancelled, step=step, steps=steps)
-        if need_runtime:
-            step += 1
-            self.pack.install(None, self.update_setup, cancelled=cancelled, sources=self.sources.runtime(), step=step, steps=steps)
-        if need_models:
-            step += 1
-            self.models.obtain(self.update_setup, cancelled=cancelled, sources=self.sources.models(), step=step, steps=steps)
-        return {"runtime": self.pack.ready(), "models": self.models.inspect()["ready"], "tela": self.tela.ready()}
 
     def matte(self, p, attempt, source, cancelled, progress, *, max_edge_fit_error, needs_masks=False):
         origin = source["provenance"]
@@ -1559,18 +1536,11 @@ class Studio:
             return h3_api.tools(self.tela)
         except Notice:
             pass
-        # Never wait here: a setup operation may itself be waiting for the GPU this task holds.
-        if not self.setup_lock.acquire(blocking=False):
-            raise Notice("error.setupBusy", "A setup operation is already running")
         try:
-            self.tela.install_tools(None, lambda _: progress(Progress("progress.videoTools", "Downloading the FFmpeg tools", {})),
-                                    cancelled, 1, 1)
-        except OSError as error:
-            if isinstance(error, InterruptedError):
-                raise
+            self.components.kit.install(components.VIDEO_TOOLS, cancelled=cancelled, progress=lambda _: progress(
+                Progress("progress.videoTools", "Downloading the FFmpeg tools", {})))
+        except KitError as error:
             raise Notice("h3Setup.apiToolsMissing", f"Download the FFmpeg tools in Settings first ({error})") from error
-        finally:
-            self.setup_lock.release()
         return h3_api.tools(self.tela)
 
     def motion_preview(self, p, attempt, spec, cancelled, progress):
@@ -1593,7 +1563,7 @@ class Studio:
                     p = self.active
                     task = (p.next_job(can_run=lambda job: self.can_run(p, job))
                             if p and not self.stop.is_set() and not self.preparing_exit
-                            and not self.runtime.native_active() else None)
+                            and not self.changing and not self.runtime.native_active() else None)
                     self.running_job = bool(task)
                 if task:
                     try:
@@ -1681,6 +1651,7 @@ class Studio:
             traceback.print_exc(file=sys.stderr)
         if self.scheduler.ident:
             self.scheduler.join(timeout=1)
+        self.components.close()
         # In the desktop worker, dispatch threads can still be reading a
         # project after stop was set. Drain them before releasing SQLite.
         if drain_requests is not None:
@@ -1707,7 +1678,6 @@ def startup_failed(error):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--home", required=True)
-    parser.add_argument("--runtime-pin", type=Path)
     parser.add_argument("--dev-root", type=Path)
     parser.add_argument("--dev-runtime", type=Path)
     parser.add_argument("--owned-process-tree", action="store_true")
@@ -1725,17 +1695,14 @@ def main():
     parser.add_argument("--cli-command", help="The command that started this worker; without it the desktop app did")
     args = parser.parse_args()
     tree = OwnedTree() if args.owned_process_tree else None
-    pin = args.runtime_pin.read_text(encoding="utf-8").strip() if args.runtime_pin and args.runtime_pin.is_file() else None
-    checkout = None
-    if args.runtime_pin is None:
-        checkout = args.dev_root
-        if checkout is None and args.dev_runtime:
-            checkout = Path(__file__).resolve().parents[3]
+    checkout = args.dev_root
+    if checkout is None and args.dev_runtime:
+        checkout = Path(__file__).resolve().parents[3]
     lock = home_lock.HomeLock(args.home, kind="cli" if args.cli_command else "gui", command=args.cli_command)
     try:
         # Before Studio opens a project: opening marks running work as interrupted.
         lock.acquire()
-        app = Studio(args.home, manifest_sha256=pin, prepare_h3=not args.no_prepare_h3, checkout=checkout,
+        app = Studio(args.home, prepare_h3=not args.no_prepare_h3, checkout=checkout,
                      dev_runtime=args.dev_runtime, matting=args.matting_tool, matting_url=args.matting_url,
                      cadence_tool=args.cadence_tool, cadence_url=args.cadence_url, online_library=not args.no_online_library,
                      update_url=args.update_url, open_root=args.open, queue=args.queue, strict_params=args.strict_params)
@@ -1763,6 +1730,24 @@ def main():
         finally:
             app.request_finished(method)
 
+    def respond_kit(message, stop):
+        """A call to kakunouko takes as long as it takes, so it has threads of its own and reports its progress."""
+        params = message.get("params", {})
+        try:
+            result = app.kit_call(params["method"], params.get("params") or {}, lambda step: reply(message, progress=step),
+                                  lambda: stop.is_set() or app.stop.is_set())
+            reply(message, result=result)
+        except BrokenPipeError:
+            pass
+        except Exception as error:
+            notice = {"key": error.key, "values": error.values or {}} if isinstance(error, Notice) else None
+            reply(message, error=str(error)[:650], notice=notice, problem=components.problem_of(error))
+        finally:
+            stops.pop(message.get("id"), None)
+            app.request_finished("kit.call")
+
+    stops = {}
+    kit = ThreadPoolExecutor(max_workers=8)
     pool = ThreadPoolExecutor(max_workers=4)
     legacy_confirmed = False
     try:
@@ -1784,15 +1769,22 @@ def main():
             elif method == "shutdown.abort":
                 app.abort_exit()
                 reply(message, result=None)
+            elif method == "kit.cancel":
+                if stop := stops.get(message.get("params", {}).get("id")):
+                    stop.set()  # The cancelled call itself answers.
             elif app.admit(method):
-                pool.submit(respond, message, method)
+                if method == "kit.call":
+                    stops[message.get("id")] = threading.Event()
+                    kit.submit(respond_kit, message, stops[message.get("id")])
+                else:
+                    pool.submit(respond, message, method)
             else:
                 reply(message, error="Studio is preparing to exit")
     finally:
         if tree:
             tree.arm_deadline()
         try:
-            app.close(legacy_confirmed=legacy_confirmed, drain_requests=lambda: pool.shutdown(cancel_futures=True))
+            app.close(legacy_confirmed=legacy_confirmed, drain_requests=lambda: [threads.shutdown(cancel_futures=True) for threads in (pool, kit)])
         finally:
             lock.release()
             if tree:

@@ -1,3 +1,4 @@
+import type {Problem as KitProblem, Progress} from '@slassgear/libkakunouko-react';
 import type {Issue, Message, Preferences} from './i18n';
 import type {PostSettings} from './postprocess';
 
@@ -89,8 +90,10 @@ export type MotionRecord = {id:string; reference_motion:string; frames:number; c
   /** The body parts the clip can drive (feet or neck out of view rule some out); absent on older extractions. */
   scopes?:MotionScope[]};
 export type ModelGroupName = 'reference-motion'|'reference-video';
-export type ModelGroup = {ready:boolean; files:{id:string; path:string; status:'found'|'missing'|'mismatch'|'unreadable';
-  size:number; subdir:string; optional:boolean; chosen:boolean}[]};
+export type ModelFile = {id:string; path:string|null; status:'found'|'missing'|'unreadable'; size:number; subdir:string};
+/** The model folder of an earlier version, while it cannot be used. */
+export type ModelsWaiting = {key:string; folder:string};
+export type ModelGroup = {ready:boolean; waiting:ModelsWaiting|null; files:ModelFile[]};
 export type PixelSettings = {
   start?:string; stop?:string; crop?:string; pivot?:string; durations?:string; regions?:string;
   loop?:boolean; finish?:boolean; stabilize?:boolean; edge?:string; repair?:Partial<Record<DarkEdgeParameter,string>>; sizes?:ExportSize[];
@@ -167,16 +170,15 @@ export type State = {project: Project | null; recent: string[]; release: string;
   library: LibraryState;
   actions: Record<Motion,string>; h3_options:MotionOptions; pixel_options: {max_edge_fit_error:NumberControl;
     edge_finish_defaults:Record<Source['mode'],boolean>; dark_edge_repair:Record<DarkEdgeParameter,NumberControl>};
-  pack: {ready:boolean; platform:string; installable:boolean; local:boolean; path:string|null;
+  pack: {ready:boolean; platform:string; local:boolean; path:string|null;
     source:'installed'|'manual'|'automatic'|'override'|null};
-  models: {root:string; selected_root:string; ready:boolean; selectable:boolean; issue:Issue|null;
-    missing_bytes:number; free_bytes:number|null;
-    files: {id:string; status:'found'|'missing'|'unreadable'; path:string; size:number}[]};
+  models: {ready:boolean; selectable:boolean; issue:Issue|null; waiting:ModelsWaiting|null; files: ModelFile[]};
   model_groups: Record<ModelGroupName, ModelGroup>;
-  sources: {models:string|null; runtime:string|null; default_models:string[]; default_runtime:string[]};
+  /** Log files for the diagnostics. */
+  logs: string[];
   export_progress?: SetupProgress|null;
   matting?: MattingStatus; cadence_tool?: MattingStatus;
-  h3: H3Readiness | null; setup_progress: SetupProgress | null; native_active:boolean;
+  h3: H3Readiness | null; native_active:boolean;
   /** Why ComfyUI cannot open; a hosted engine can be ready without the local files ComfyUI needs. */
   native_issue:Issue|null; legacy_shutdown_failed?:boolean;
   engine?:EngineState};
@@ -184,15 +186,14 @@ export type Engine = 'comfyui'|'tela'|'api';
 export type ApiProvider = {id:'minimax'|'minimax-global'|'modelscope'|'custom'; has_key:boolean; anchor_end:boolean; end_reference:boolean; publishes_pictures:boolean; durations:number[]};
 export type EngineState = {engine:Engine; api_provider:ApiProvider['id']; api_address:string; api_publish:boolean;
   api:{tools_ready:boolean; tools_size:number; providers:ApiProvider[]}; vram_budget:string; ram_budget:string; spark:boolean; vram_budgets:string[]; ram_budgets:string[]; tela_samplers:string[];
-  tela_schedulers:string[]; tela:{ready:boolean; engine_ready?:boolean; tools_ready?:boolean; version:string; archive:string; size:number; path:string; development:boolean;
+  tela_schedulers:string[]; tela:{ready:boolean; engine_ready?:boolean; tools_ready?:boolean; version:string; size:number; path:string|null; development:boolean;
+    /** What to install for tela on this graphics card. */
+    feature:'tela'|'tela-rtx20';
+    /** A folder that a version before kakunouko put together is in use. */
+    earlier?:boolean;
     gpu?:string|null; beta?:boolean; issue?:Issue|null}};
 export type SetupProgress = Message & {bytes_done?:number; bytes_total?:number; rate?:number; step?:number; steps?:number; cancellable?:boolean};
 export type SetupNotice = {error:boolean; issue:Issue; warning?:Issue};
-export type BundleReport = {path:string; name:string; release?:string; target_root:string; free_bytes:number|null;
-  copy_bytes:number; copy_required_bytes:number; can_reference:boolean; reference_active:boolean; ready:boolean;
-  runtime:{included:boolean; installed?:boolean; skipped?:boolean; size?:number; issue?:Issue|null};
-  models:{id:string; size:number; included:boolean; present:boolean; issue?:Issue|null}[];
-  tela?:{included:boolean; installed?:boolean; skipped?:boolean; size?:number; download?:number; issue?:Issue|null}};
 /** `raise` hands a failure to the caller (as an Issue) instead of the page's error banner. */
 export type Invoke = (method: string, params?: Record<string,unknown>, options?: {raise?: boolean}) => Promise<unknown>;
 /** `foreign`: another program's file has the command's name, so it is left alone. */
@@ -203,7 +204,13 @@ declare global {
   interface Window {
     studio: {
       call: <T=State>(method: string, params?: Record<string,unknown>) => Promise<Reply<T>>;
-      choose: (kind: 'folder'|'png'|'frames'|'graph'|'runtime'|'bundle'|'matte'|'share'|'beatcel'|'video'|'weights') => Promise<string[]>;
+      choose: (kind: 'folder'|'png'|'frames'|'graph'|'matte'|'share'|'beatcel'|'video'|'file') => Promise<string[]>;
+      kit: (number: number, method: string, params: object, onProgress: (step: Progress) => void) =>
+        Promise<{result?: any; problem?: KitProblem; notice?: Issue}>;
+      kitCancel: (number: number) => void;
+      saveAs: (name: string) => Promise<string | null>;
+      update: (action: 'get'|'check'|'download'|'cancel'|'installAndRestart'|'prepareGoBack') => Promise<unknown>;
+      onUpdateChanged: (callback: () => void) => () => void;
       reveal: (path: string) => Promise<boolean>;
       openOfflineDownloads: () => Promise<boolean>;
       openSlassgear: (pathSuffix?: string) => Promise<boolean>;
