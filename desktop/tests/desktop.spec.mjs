@@ -50,6 +50,8 @@ async function picks(app, files) {
 const pickFolder=(app,folder)=>picks(app,[folder]);
 
 const repo=path.resolve(import.meta.dirname,'../..');
+// What H3 loads cannot change while it is being checked: right after the start, and again after every such change.
+const h3Checked=page=>expect.poll(async()=>(await state(page)).h3.phase).not.toMatch(/checking|starting/);
 // Stand-ins for the weights of a feature. A file with the right name and size counts before it is ever hashed.
 async function placeWeights(folder, feature='h3') {
   const lock=JSON.parse(await readFile(path.join(repo,'src/rift_frame/data/components.json'),'utf8'));
@@ -2013,7 +2015,9 @@ test('files on a disk that is away are named and not offered for download, and a
   try {
     await preset(profile);
     let {page,settings}=await open();
+    await h3Checked(page);
     expect(await kit(page,'locations.set',{kind:'models',path:models,keep:false})).toMatchObject({result:{}});
+    await h3Checked(page);
     expect(await kit(page,'model.choose',{component:small.id,path:file})).toMatchObject({result:{}});
     await expect.poll(async()=>(await state(page)).models.ready).toBe(true);
     await cleanupDesktop(app);
@@ -2096,8 +2100,7 @@ test('optional models of an earlier version are waited for as well, and a chosen
     await placeWeights(models);
     app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:''});
     const first=await app.firstWindow();
-    // The model folder cannot change while H3 is being checked, right after the start.
-    await expect(first.locator('.h3-status')).toHaveAttribute('data-phase','blocked');
+    await h3Checked(first);
     expect(await kit(first,'locations.set',{kind:'models',path:models,keep:false})).toMatchObject({result:{}});
     await cleanupDesktop(app);
     app=undefined;
