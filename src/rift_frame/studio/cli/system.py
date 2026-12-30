@@ -263,7 +263,7 @@ def kakunouko(args):
             used = found.used_file(choice)
         wanted = next((words[words.index(name) + 1:] for name in ("install", "repair") if name in words), None)
         if wanted is not None:
-            found.before_download(wanted)
+            found.before_download([word for word in wanted if word in found.features])
     except KitError as error:
         if error.key in ("store.busy", "location.offline"):  # The program would wait for the same, or download again.
             raise Notice(error.key, str(error), error.values) from error
@@ -279,6 +279,7 @@ def kakunouko(args):
         raise SystemExit(code)
     if choice:
         found.memory.user_chose(choice, file, used)
+        found.file_chosen(choice)
     if "models" in words and any(pair in zip(words, words[1:]) for pair in (("locations", "set"), ("locations", "move"))):
         found.folder_chosen()
 

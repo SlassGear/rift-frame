@@ -454,7 +454,7 @@ class EarlierVersionTests(ComponentsCase):
                 self.home.mkdir(exist_ok=True)
                 core.write_json(self.home / "models.json", {"reference_files": {row["id"]: str(old)}})
                 found = self.connect()
-                self.assertEqual(self.file(found, row)["status"], "missing")
+                self.assertEqual(self.file(found, row)["status"], "unreadable")
                 own = self.placed(self.root / f"own disk {state}", row, "own.safetensors")
                 found.kit.choose_model(row["id"], own)
                 found.close()
@@ -566,10 +566,11 @@ class EarlierVersionTests(ComponentsCase):
             (folder / "vae").mkdir()
             self.assertTrue(earlier.there(folder))
 
-    def refused(self, app, key):
+    def refused(self, app, key, feature="h3"):
         with self.assertRaises(KitError) as caught:
-            app.kit_call("install", {"feature": "h3"})
+            app.kit_call("install", {"feature": feature})
         self.assertEqual((caught.exception.key, self.asked), (key, []))
+        return caught.exception
 
     def test_an_earlier_model_folder_whose_disk_is_away_is_named_and_waited_for(self):
         old = self.root / "old disk/models"
@@ -603,6 +604,122 @@ class EarlierVersionTests(ComponentsCase):
                 old.rename(self.root / f"done {way}")
                 (self.home / "brought-to-kakunouko.json").unlink()
                 core.write_json(self.user / "slassgear/settings.json", {"schema_version": 1})
+
+    def test_optional_models_in_an_earlier_folder_whose_disk_is_away_are_waited_for(self):
+        old = self.root / "old disk/models"
+        self.weights(self.shared_models)
+        self.home.mkdir()
+        self.chosen_before(old)
+        app = self.studio()
+        self.serve(app.components.kit)
+        self.assertTrue(app.models.inspect()["ready"])
+        for feature in setup.REFERENCE_GROUPS:
+            with self.subTest(feature):
+                group = app.models.groups()[feature]
+                self.assertEqual({file["status"] for file in group["files"]}, {"unreadable"})
+                self.assertEqual(group["waiting"], {"key": "location.offline", "folder": str(old)})
+                rows = app.kit_call("status", {"feature": feature})
+                self.assertEqual({(row["state"], row["download_bytes"]) for row in rows}, {("offline", 0)})
+                self.refused(app, "location.offline", feature)
+                for method, params in (("repair", {"feature": feature}),
+                                       ("bundle.create", {"folder": str(self.root / "b"), "features": [feature]})):
+                    with self.assertRaises(KitError) as caught:
+                        app.kit_call(method, params)
+                    self.assertEqual((caught.exception.key, self.asked), ("location.offline", []))
+                with mock.patch.object(system.resources, "default_home", return_value=self.home), \
+                        mock.patch.object(system.subprocess, "call") as program:
+                    for arguments in (["install", feature], ["install", "--app", "rift-frame"], ["repair", feature]):
+                        with self.assertRaises(Notice) as caught:
+                            system.kakunouko(argparse.Namespace(arguments=arguments))
+                        self.assertEqual(caught.exception.key, "location.offline")
+                    program.assert_not_called()
+        for feature in setup.REFERENCE_GROUPS:
+            self.weights(old, feature)
+        self.assertTrue(all(group["ready"] and not group["waiting"] for group in app.models.groups().values()))
+        self.assertEqual(self.asked, [])
+
+    def chosen_file_away(self):
+        row = setup.models("reference-motion")[0]
+        file = self.root / "old disk" / "own name.safetensors"
+        self.home.mkdir(exist_ok=True)
+        core.write_json(self.home / "models.json", {"reference_files": {row["id"]: str(file)}})
+        app = self.studio()
+        self.serve(app.components.kit)
+        return row, file, app
+
+    def optional(self, app, row):
+        return next(each for each in app.kit_call("status", {"feature": "reference-motion"}) if each["id"] == row["id"])
+
+    def test_a_file_chosen_in_an_earlier_version_whose_disk_is_away_is_waited_for(self):
+        row, file, app = self.chosen_file_away()
+        shown = self.optional(app, row)
+        self.assertEqual((shown["state"], shown["download_bytes"], shown["path"], shown["chosen"]), ("offline", 0, str(file), True))
+        others = [each for each in app.kit_call("status", {"feature": "reference-motion"}) if each["id"] != row["id"]]
+        self.assertEqual({each["state"] for each in others}, {"missing"})  # Only that one model waits.
+        self.assertEqual(self.refused(app, "location.offline", "reference-motion").values, {"folder": str(file)})
+        app.kit_call("install", {"feature": "h3"})
+        self.asked.clear()
+        self.placed(file.parent, row, file.name)
+        self.assertEqual(self.optional(app, row)["path"], str(file))
+        app.kit_call("install", {"feature": "reference-motion"})
+        self.assertEqual(len(self.asked), len(others))
+        self.assertTrue(app.models.groups()["reference-motion"]["ready"])
+
+    def test_a_file_that_is_gone_for_good_can_be_forgotten_or_replaced(self):
+        for way in ("forget", "replace", "command"):
+            with self.subTest(way):
+                row, file, app = self.chosen_file_away()
+                self.assertEqual(self.optional(app, row)["state"], "offline")
+                if way == "command":
+                    with mock.patch.object(system.resources, "default_home", return_value=self.home):
+                        system.kakunouko(argparse.Namespace(arguments=["--json", "use", row["id"]]))
+                else:
+                    own = self.placed(self.root / "own", row, "x.safetensors") if way == "replace" else ""
+                    app.kit_call("model.choose", {"component": row["id"], "path": str(own)})
+                wanted = "missing" if way != "replace" else "unverified"
+                self.assertEqual(self.optional(app, row)["state"], wanted)  # The app that is open sees it, too.
+                app.close()
+                app = self.studio()
+                self.assertEqual(self.optional(app, row)["state"], wanted)
+                self.serve(app.components.kit)
+                app.kit_call("install", {"feature": "reference-motion"})
+                self.assertTrue(app.models.groups()["reference-motion"]["ready"])
+                app.kit_call("model.choose", {"component": row["id"], "path": ""})
+                app.close()
+                (self.home / "brought-to-kakunouko.json").unlink()
+                for path in self.shared_models.rglob("*.safetensors"):
+                    path.unlink()
+
+    def test_a_file_that_was_deleted_on_a_disk_that_is_there_is_downloaded(self):
+        file = self.root / "old disk" / "another file"
+        file.parent.mkdir()
+        file.write_text("the disk is there")
+        row, _, app = self.chosen_file_away()
+        self.assertEqual(self.optional(app, row)["state"], "missing")
+        app.kit_call("install", {"feature": "reference-motion"})
+        self.assertTrue(app.models.groups()["reference-motion"]["ready"])
+
+    def test_a_file_chosen_in_an_earlier_version_is_used_while_another_tool_moves(self):
+        row, file, app = self.chosen_file_away()
+        app.close()
+        self.placed(file.parent, row, file.name)
+        self.another_tool_moves()
+        self.assertEqual(self.optional(self.studio(), row)["path"], str(file))
+
+    def test_a_chosen_file_that_cannot_be_taken_over_yet_is_not_downloaded(self):
+        row, file, app = self.chosen_file_away()
+        self.placed(file.parent, row, file.name)
+        call = components.Connection.call
+
+        def busy(kit, method, **options):
+            if method == "model.choose":
+                raise KitError("store.busy")
+            return call(kit, method, **options)
+
+        with mock.patch.object(earlier, "PAUSE", 0), mock.patch("sys.stderr"):
+            with mock.patch.object(components.Connection, "call", busy):
+                self.refused(app, "store.busy", "reference-motion")
+            self.assertEqual(self.optional(app, row)["path"], str(file))
 
     def test_an_earlier_model_folder_is_used_once_another_tool_has_moved_its_files(self):
         old = self.root / "previously chosen"

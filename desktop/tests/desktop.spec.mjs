@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 
+// Without its own home the app would read and change the models and settings that all SG tools share on this computer.
+if(!process.env.RIFT_FRAME_TEST_HOME)throw new Error('RIFT_FRAME_TEST_HOME is not set. Run these tests with: node tests/headless.mjs');
+
 // Stay inside Xvfb on Linux: under a Wayland session Electron would otherwise open real windows.
 const headless=process.platform==='linux'?['--ozone-platform=x11']:[];
 function withoutWayland(env) {
@@ -2074,6 +2077,45 @@ test('the model folder of an earlier version is waited for until its disk is bac
     await placeWeights(old);
     app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:''});
     await expect.poll(async()=>(await state(await app.firstWindow())).models.ready).toBe(true);
+  } finally {
+    await cleanupDesktop(app);
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
+test('optional models of an earlier version are waited for as well, and a chosen file can be forgotten', async({},testInfo) => {
+  const root=await mkdtemp(path.join(tmpdir(),'rift-frame-old-optional-'));
+  const profile=path.join(root,'studio'), workshop=path.join(profile,'workshop'), models=path.join(root,'models');
+  const old=path.join(root,'old disk/models'), file=path.join(root,'other disk/own.safetensors');
+  const lock=JSON.parse(await readFile(path.join(repo,'src/rift_frame/data/components.json'),'utf8'));
+  const chosen=lock.features.find(row=>row.id==='reference-video').components[0];
+  let app;
+  const kit=(page,method,params)=>page.evaluate(([method,params])=>window.studio.kit(9999,method,params,()=>{}),[method,params]);
+  try {
+    await preset(profile);
+    await placeWeights(models);
+    app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:''});
+    expect(await kit(await app.firstWindow(),'locations.set',{kind:'models',path:models,keep:false})).toMatchObject({result:{}});
+    await cleanupDesktop(app);
+    app=undefined;
+    await writeFile(path.join(workshop,'models.json'),JSON.stringify({root:old,selected_root:old,reference_files:{[chosen]:file}}));
+
+    app=await launch(profile,{...process.env,RIFT_FRAME_DEV_RUNTIME:''});
+    const page=await app.firstWindow();
+    await page.getByRole('button',{name:'ComfyUI · Needs setup',exact:true}).click();
+    const settings=page.getByRole('dialog',{name:'Settings'}), environment=page.getByTestId('environment');
+    await expect.poll(async()=>(await state(page)).models.ready).toBe(true);
+    const notice=settings.locator('.setup-away');
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toContainText(old);
+    // The runtime, tela and FFmpeg can be installed; the two groups of optional models cannot.
+    await expect(environment.getByRole('button',{name:'Install',exact:true})).toHaveCount((await state(page)).engine.tela.issue?2:3);
+    await environment.locator('details').evaluateAll(rows=>rows.forEach(row=>{row.open=true;}));
+    await expect(environment.getByText(file,{exact:true})).toBeVisible();
+    await environment.getByText(file,{exact:true}).scrollIntoViewIfNeeded();
+    await page.screenshot({path:testInfo.outputPath('optional-away.png'),animations:'disabled'});
+    await environment.getByRole('button',{name:'Forget the file I chose',exact:true}).click();
+    await expect(environment.getByText(file,{exact:true})).toHaveCount(0);
   } finally {
     await cleanupDesktop(app);
     await rm(root,{recursive:true,force:true,maxRetries:3});

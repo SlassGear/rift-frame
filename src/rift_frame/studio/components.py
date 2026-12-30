@@ -117,6 +117,7 @@ class Components:
         used = None if path else self.used_file(component)
         self.kit.call("model.choose", component=component, path=path, cancelled=cancelled)
         self.memory.user_chose(component, path, used)
+        self.file_chosen(component)
 
     def used_file(self, component):
         rows = next((self.rows(feature) for feature, parts in self.features.items() if component in parts), {})
@@ -125,6 +126,14 @@ class Components:
     def waiting(self):
         """Why the model folder of an earlier version cannot be used yet, or None."""
         return self.earlier and self.earlier.waiting
+
+    def reason(self, row):
+        """Why a missing model may be somewhere that cannot be used yet, or None."""
+        return self.earlier.reason(row["id"]) if row["kind"] == "model" and row["state"] in LACKING else None
+
+    def file_chosen(self, component):
+        if self.earlier:
+            self.earlier.file_chosen(component)
 
     def look_again(self):
         """Try again to take over what an earlier version had."""
@@ -135,9 +144,11 @@ class Components:
     def before_download(self, features=()):
         """Weights that the user already has are not downloaded again."""
         self.look_again()
-        problem = self.waiting()
-        if problem and (not features or H3 in features) and any(row["state"] in LACKING for row in self.kit.status(H3)):
-            raise KitError(problem.key, str(problem), problem.values)
+        for feature in features or self.features:
+            for row in self.kit.status(feature):
+                problem = self.reason(row)
+                if problem:
+                    raise KitError(problem.key, str(problem), problem.values)
 
     def folder_chosen(self):
         if self.earlier:
@@ -159,16 +170,21 @@ class Components:
                 self._kit = None
 
     def status(self, feature):
-        """The state of every part of a feature. Missing weights that the folder of an earlier version may hold count as
-        being on a disk that is away."""
+        """The state of every part of a feature. A missing model that an earlier version had, in its folder or as a chosen
+        file, counts as being on a disk that is away."""
         kit = self.kit
         rows = kit.status(feature)
-        if feature == H3 and self.waiting() and any(row["state"] in LACKING for row in rows):
-            self.earlier.look_again()
-            problem, rows = self.waiting(), kit.status(feature)
-            if problem and problem.key == "location.offline":
-                rows = [dict(row, state="offline", download_bytes=0) if row["state"] in LACKING else row for row in rows]
-        return rows
+        if not any(self.reason(row) for row in rows):
+            return rows
+        self.earlier.look_again()
+        return [self.shown(row) for row in kit.status(feature)]
+
+    def shown(self, row):
+        problem, file = self.reason(row), self.earlier.files.get(row["id"])
+        if not problem or problem.key != "location.offline":
+            return row
+        # As for a file that kakunouko knows, the page offers to forget it.
+        return dict(row, state="offline", download_bytes=0, **(dict(path=file.values["folder"], chosen=True) if file else {}))
 
     def rows(self, feature):
         rows = {row["id"]: row for row in self.status(feature)}
@@ -213,16 +229,18 @@ class Models:
 
     def inspect(self):
         files, problem = self.files(H3)
+        return dict(files=files, problem=problem, **self.summary(files))
+
+    def summary(self, files):
         ready, waiting = all(row["status"] == "found" for row in files), self.components.waiting()
-        return dict(files=files, problem=problem, ready=ready,
-                    waiting=dict(key=waiting.key, folder=waiting.values["folder"]) if waiting and not ready else None)
+        return dict(ready=ready, waiting=dict(key=waiting.key, folder=waiting.values["folder"]) if waiting and not ready else None)
 
     def groups(self):
         """Optional weights for reference motion and reference video."""
         result = {}
         for group in setup.REFERENCE_GROUPS:
             files, _ = self.files(group)
-            result[group] = dict(files=files, ready=all(row["status"] == "found" for row in files))
+            result[group] = dict(files=files, **self.summary(files))
         return result
 
     @staticmethod

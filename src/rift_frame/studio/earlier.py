@@ -21,7 +21,8 @@ PACKS = ((f"runtimes/h3-runtime-v0.14.1-{install.platform_id()}-cu130", "comfy-r
          ("engines/tela-v0.5.26", "tela"), ("engines/ffmpeg-n8.1.4-18-g22b33bc196", "ffmpeg-lgpl"))
 RUNTIME_PARTS = f"downloads/h3-runtime-v0.14.1-{install.platform_id()}-cu130"
 MARKER = ".slassgear-folder.json"  # kakunouko puts it into every folder it uses
-# Seconds to add a model folder. That waits while another SG tool moves files, and the app waits for this start.
+# Seconds to add a model folder or to choose a file. That waits while another SG tool moves files, and the app waits for
+# this start.
 WAIT = 5
 TAKEN = ("ready", "unverified", "offline")  # The weights are there, or chosen on a disk that is away.
 PAUSE = 10  # Seconds between two tries while another tool holds the folders.
@@ -106,11 +107,22 @@ class Earlier:
         self.memory, self.stopping = memory, stopping
         self.done_path = self.home / "brought-to-kakunouko.json"
         self.done, self.late = read(self.done_path, list), False
-        # Why the model folder of an earlier version cannot be used yet. Until then its weights are not downloaded again.
-        self.waiting, self.next_try, self.mutex = None, 0, threading.RLock()
+        # Why the model folder of an earlier version, and by model the files chosen in it, cannot be used yet. Until then
+        # these weights are not downloaded again.
+        self.waiting, self.files = None, {}
+        self.next_try, self.mutex = 0, threading.RLock()
+
+    def reason(self, ident):
+        """Why a model that seems to be missing may still be there, or None."""
+        return self.files.get(ident) or self.waiting
+
+    def read_done(self):
+        """A command may have added something beside the app; what could not be written is still known here."""
+        self.done += [key for key in read(self.done_path, list) if key not in self.done]
 
     def bring(self):
         with self.mutex:
+            self.read_done()
             self.late = self.done_path.is_file()
             self.bring_all()
 
@@ -121,10 +133,7 @@ class Earlier:
                 self.once(str(folder), lambda: self.kit.adopt(component, folder))
         stored = read(self.home / "models.json", dict)
         self.bring_folder(stored)
-        files = stored.get("reference_files")
-        for ident, path in (files if isinstance(files, dict) else {}).items():
-            if ident in self.pinned:
-                self.once(f"{ident}={path}", lambda: self.use_file(ident, Path(path).expanduser().absolute()))
+        self.bring_files(stored)
         sources = self.home / "download-sources.json"
         if sources.is_file():
             self.once(str(sources), lambda: self.use_mirrors(read_json(sources)))
@@ -170,13 +179,64 @@ class Earlier:
             try:
                 return self.use_folder(folder, wait)
             except (KitError, InterruptedError) as error:
-                if isinstance(error, InterruptedError) or error.key == "store.busy":
-                    problem = KitError("store.busy", "Another SG tool is downloading, moving or deleting content. Try again "
-                                       "later", {"folder": str(folder)})
+                problem = self.busy(error, folder)
                 raise
 
         self.once(root, use)
         self.waiting = None if self.chosen_instead(root) in self.done else problem
+
+    @staticmethod
+    def busy(error, path):
+        if isinstance(error, InterruptedError) or error.key == "store.busy":
+            return KitError("store.busy", "Another SG tool is downloading, moving or deleting content. Try again later",
+                            {"folder": str(path)})
+        return None
+
+    def bring_files(self, stored, wait=WAIT, back_only=False):
+        """`back_only` leaves the files alone that are still not there."""
+        files, waiting = stored.get("reference_files"), {}
+        for ident, path in (files if isinstance(files, dict) else {}).items():
+            if ident in self.pinned and isinstance(path, str):
+                problem = self.bring_file(ident, path, wait, back_only)
+                if problem:
+                    waiting[ident] = problem
+        self.files = waiting
+
+    def bring_file(self, ident, path, wait, back_only):
+        key, path, problem = self.file_key(ident, path), Path(path).expanduser().absolute(), None
+
+        def use():
+            nonlocal problem
+            try:
+                return self.use_file(ident, path, wait)
+            except (KitError, InterruptedError) as error:
+                problem = self.busy(error, path)
+                raise
+
+        if key not in self.done and (path.is_file() or not back_only):
+            self.once(key, use)
+        if key in self.done or problem or path.is_file() or there(path.parent):  # Deleted when only the folder is there.
+            return problem
+        return KitError("location.offline", f"The disk with {path} is not connected. Connect it. If the file was deleted, choose "
+                        "another one or forget this one; until then the model is not downloaded again", {"folder": str(path)})
+
+    @staticmethod
+    def file_key(ident, path):
+        return f"{ident}={path}"
+
+    def file_chosen(self, ident):
+        """The user chose a file for this model or forgot the choice, so the earlier one is not taken over any more."""
+        with self.mutex:
+            files = read(self.home / "models.json", dict).get("reference_files")
+            path = files.get(ident) if isinstance(files, dict) else None
+            if isinstance(path, str) and self.file_key(ident, path) not in self.done:
+                self.settle("chosen file", self.file_key(ident, path))
+                self.files.pop(ident, None)
+
+    def settle(self, what, key):
+        self.read_done()
+        self.done.append(key)
+        self.attempt(what, lambda: core.write_json(self.done_path, self.done))
 
     @staticmethod
     def chosen_instead(root):
@@ -187,18 +247,20 @@ class Earlier:
         with self.mutex:
             if self.waiting:
                 stored = read(self.home / "models.json", dict)
-                self.done.append(self.chosen_instead(stored.get("selected_root") or stored.get("root")))
+                self.settle("chosen folder", self.chosen_instead(stored.get("selected_root") or stored.get("root")))
                 self.waiting = None
-                self.attempt("chosen folder", lambda: core.write_json(self.done_path, self.done))
 
     def look_again(self):
-        """Take the folder over once it can be used. Called whenever the app looks for missing weights, so it is quick."""
-        if not self.waiting or time.monotonic() < self.next_try or not self.mutex.acquire(blocking=False):
+        """Take over what can be used by now. Called whenever the app looks for missing weights, so it is quick."""
+        if not (self.waiting or self.files) or time.monotonic() < self.next_try or not self.mutex.acquire(blocking=False):
             return
         try:
             self.late = True
-            self.bring_folder(read(self.home / "models.json", dict), 1)
-            if self.waiting and self.waiting.key == "store.busy":
+            self.read_done()
+            stored = read(self.home / "models.json", dict)
+            self.bring_folder(stored, 1)
+            self.bring_files(stored, 1, back_only=True)
+            if any(problem and problem.key == "store.busy" for problem in (self.waiting, *self.files.values())):
                 self.next_try = time.monotonic() + PAUSE
         finally:
             self.mutex.release()
@@ -242,13 +304,13 @@ class Earlier:
                 self.choose(ident, path, folder)
         return True
 
-    def use_file(self, ident, path):
+    def use_file(self, ident, path, wait=WAIT):
         if self.states()[ident] in TAKEN:
             return True  # Perhaps the user chose another one since.
         if not path.is_file():
             return False
         if self.fits(ident, path):
-            self.choose(ident, path, path.parent)
+            self.choose(ident, path, path.parent, wait)
         return True  # Another file than this version needs; the page offers to download or choose it.
 
     def fits(self, ident, path):
@@ -256,12 +318,14 @@ class Earlier:
         return (path.is_file() and path.stat().st_size == self.pinned[ident]["files"][0]["size"]
                 and os.path.abspath(path) not in self.memory.get("refused").get(ident, ()))
 
-    def choose(self, ident, path, folder):
+    def choose(self, ident, path, folder, wait=WAIT):
         """`folder` tells later whether a file that is gone was deleted or is on a disk that is away. It cannot tell for a
         file on another disk than its own, behind a link or a mount point."""
         path = os.path.abspath(path)
         same = device(path) == device(folder)
-        self.kit.choose_model(ident, path)
+        end = time.monotonic() + wait
+        self.kit.call("model.choose", component=ident, path=path,
+                      cancelled=lambda: self.stopping() or time.monotonic() >= end)
         with self.memory.change() as value:
             value["chosen"][ident] = {"path": path, "folder": str(folder), "same_disk": same}
 

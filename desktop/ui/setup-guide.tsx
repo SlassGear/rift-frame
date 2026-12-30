@@ -40,6 +40,8 @@ export function SetupGuide({state,run,notice,warn}:{state:State;run:Invoke;notic
   const {pending}=useEnvironmentState(state);
   const phase=h3DisplayPhase(state,pending);
   const issue=state.h3&&'issue' in state.h3?state.h3.issue:undefined;
+  // Models for H3 that wait are explained below; without any, optional ones may still wait for the same folder.
+  const waiting=state.models.waiting?null:Object.values(state.model_groups).find(group=>group.waiting)?.waiting;
   const showIssue=phase==='failed'||(phase==='blocked'&&!!issue&&['h3Setup.invalidRuntime','h3Setup.componentsFailed'].includes(issue.key));
   return <>
     <section className="setup-guide" aria-labelledby="setup-guide-title" data-phase={phase}>
@@ -56,6 +58,8 @@ export function SetupGuide({state,run,notice,warn}:{state:State;run:Invoke;notic
         <LocalRuntime state={state} run={run} busy={phase==='preparing'||!state.models.selectable}/>
       </details>}
     </section>
+    {waiting&&<p className="notice setup-away" role="status">{t(waiting.key==='location.offline'?'h3Setup.modelFolderAway':'h3Setup.modelFolderBusy',
+      {folder:waiting.folder})}</p>}
     <Components state={state} warn={warn}/>
   </>;
 }

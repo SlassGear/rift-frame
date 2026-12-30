@@ -91,7 +91,9 @@ export type MotionRecord = {id:string; reference_motion:string; frames:number; c
   scopes?:MotionScope[]};
 export type ModelGroupName = 'reference-motion'|'reference-video';
 export type ModelFile = {id:string; path:string|null; status:'found'|'missing'|'unreadable'; size:number; subdir:string};
-export type ModelGroup = {ready:boolean; files:ModelFile[]};
+/** The model folder of an earlier version, while it cannot be used. */
+export type ModelsWaiting = {key:string; folder:string};
+export type ModelGroup = {ready:boolean; waiting:ModelsWaiting|null; files:ModelFile[]};
 export type PixelSettings = {
   start?:string; stop?:string; crop?:string; pivot?:string; durations?:string; regions?:string;
   loop?:boolean; finish?:boolean; stabilize?:boolean; edge?:string; repair?:Partial<Record<DarkEdgeParameter,string>>; sizes?:ExportSize[];
@@ -170,7 +172,7 @@ export type State = {project: Project | null; recent: string[]; release: string;
     edge_finish_defaults:Record<Source['mode'],boolean>; dark_edge_repair:Record<DarkEdgeParameter,NumberControl>};
   pack: {ready:boolean; platform:string; local:boolean; path:string|null;
     source:'installed'|'manual'|'automatic'|'override'|null};
-  models: {ready:boolean; selectable:boolean; issue:Issue|null; waiting:{key:string;folder:string}|null; files: ModelFile[]};
+  models: {ready:boolean; selectable:boolean; issue:Issue|null; waiting:ModelsWaiting|null; files: ModelFile[]};
   model_groups: Record<ModelGroupName, ModelGroup>;
   /** Log files for the diagnostics. */
   logs: string[];
