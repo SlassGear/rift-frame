@@ -24,7 +24,8 @@ MARKER = ".slassgear-folder.json"  # kakunouko puts it into every folder it uses
 # Seconds to add a model folder or to choose a file. That waits while another SG tool moves files, and the app waits for
 # this start.
 WAIT = 5
-TAKEN = ("ready", "unverified", "offline")  # The weights are there, or chosen on a disk that is away.
+# With the disk of any model folder away, kakunouko calls every model offline that it does not find.
+TAKEN = ("ready", "unverified", "offline")
 PAUSE = 10  # Seconds between two tries while another tool holds the folders.
 EMPTY_MAY_BE_AWAY = os.name != "nt"  # On Windows the folder of a disk that is away does not exist.
 # What systems leave in an otherwise empty folder; kakunouko does not count these and names with a dot either.
@@ -297,15 +298,14 @@ class Earlier:
 
     def use_files_of(self, folder):
         """The weights in a folder that cannot become one of the model folders, e.g. on FAT32, each by itself."""
-        states = self.states()
-        for ident, state in states.items():
+        for ident, row in self.rows().items():
             path = folder / self.pinned[ident]["path"]
-            if state not in TAKEN and self.fits(ident, path):
+            if not self.settled(row) and self.fits(ident, path):
                 self.choose(ident, path, folder)
         return True
 
     def use_file(self, ident, path, wait=WAIT):
-        if self.states()[ident] in TAKEN:
+        if self.settled(self.rows()[ident]):
             return True  # Perhaps the user chose another one since.
         if not path.is_file():
             return False
@@ -329,11 +329,19 @@ class Earlier:
         with self.memory.change() as value:
             value["chosen"][ident] = {"path": path, "folder": str(folder), "same_disk": same}
 
+    @staticmethod
+    def settled(row):
+        """Whether a model is there, or somebody chose its file and only the disk is away."""
+        return row["state"] in TAKEN and (row["state"] != "offline" or bool(row.get("chosen")))
+
     def states(self):
-        """The state of every model."""
+        return {ident: row["state"] for ident, row in self.rows().items()}
+
+    def rows(self):
+        """What kakunouko says about every model."""
         rows = {row["id"]: row for feature in self.features for row in self.kit.status(feature) if row["kind"] == "model"}
         self.memory.seen(rows)
-        return {ident: row["state"] for ident, row in rows.items()}
+        return rows
 
     def forget_gone(self):
         """A choice made here blocks the download of that model for ever when its file is gone together with the folder it

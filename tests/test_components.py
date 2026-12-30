@@ -665,6 +665,70 @@ class EarlierVersionTests(ComponentsCase):
         self.assertEqual(len(self.asked), len(others))
         self.assertTrue(app.models.groups()["reference-motion"]["ready"])
 
+    def test_a_chosen_file_is_waited_for_while_the_disk_of_a_model_folder_is_away_too(self):
+        folder_disk, old = self.root / "disk A", self.root / "disk A/models"
+        self.weights(old)
+        self.home.mkdir()
+        core.write_json(self.home / "models.json", {"root": str(old), "selected_root": str(old)})
+        self.start()
+        row = setup.models("reference-motion")[0]
+        file = self.root / "disk B" / "own name.safetensors"
+        self.chosen_before(old, reference_files={row["id"]: str(file)})
+        self.start()
+        away = folder_disk.rename(self.root / "away A")
+        self.start()  # With both away kakunouko calls every model offline.
+        away.rename(folder_disk)
+        app = self.studio()
+        self.serve(app.components.kit)
+        self.assertEqual((self.optional(app, row)["state"], self.optional(app, row)["path"]), ("offline", str(file)))
+        self.refused(app, "location.offline", "reference-motion")
+        self.placed(file.parent, row, file.name)
+        self.assertEqual(self.optional(app, row)["path"], str(file))
+
+    def start(self):
+        """One start of the app; kakunouko itself only starts on first use."""
+        found = self.connect()
+        found.kit.locations()
+        found.close()
+
+    def another_folder_away(self):
+        """The model folder of another tool, on a disk that is away. The result connects it."""
+        disk = self.root / "disk of another tool"
+        other = self.connect(self.root / "another app")
+        other.kit.set_location("models", disk / "models")
+        other.close()
+        away = disk.rename(self.root / "away")
+        return lambda: away.rename(disk)
+
+    def test_a_connected_file_is_taken_over_while_the_folder_of_another_tool_is_away(self):
+        back = self.another_folder_away()
+        row = setup.models("reference-motion")[0]
+        file = self.placed(self.root / "disk B", row, "own name.safetensors")
+        self.home.mkdir()
+        core.write_json(self.home / "models.json", {"reference_files": {row["id"]: str(file)}})
+        self.start()
+        back()
+        self.assertEqual(self.optional(self.studio(), row)["path"], str(file))
+
+    def test_files_of_a_folder_are_taken_over_while_the_folder_of_another_tool_is_away(self):
+        back = self.another_folder_away()
+        old = self.root / "previously chosen"
+        self.weights(old)
+        self.chosen_before(old)
+        call = components.Connection.call
+
+        def refused(kit, method, **options):
+            if method == "locations.set":
+                raise KitError("location.fileTooLarge")
+            return call(kit, method, **options)
+
+        with mock.patch.object(components.Connection, "call", refused):
+            self.start()
+        back()
+        files = components.Models(self.connect()).inspect()["files"]
+        self.assertEqual({file["status"] for file in files}, {"found"})
+        self.assertTrue(all(Path(file["path"]).is_relative_to(old) for file in files))
+
     def test_a_file_that_is_gone_for_good_can_be_forgotten_or_replaced(self):
         for way in ("forget", "replace", "command"):
             with self.subTest(way):
