@@ -593,6 +593,7 @@
   "start.setupBody": "Download online or import an offline bundle. Needs an NVIDIA GPU and about 56 GB.",
   "start.setupReady": "H3 is ready",
   "start.setupReadyBody": "Runtime and weights are in place. Generate from a case or your own images.",
+  "start.setupInstalledBody": "Runtime and weights are installed. Nothing has to be downloaded.",
   "start.setupAction": "Set up",
   "start.setupCheck": "View setup",
   "start.needsH3": "Generating needs H3",

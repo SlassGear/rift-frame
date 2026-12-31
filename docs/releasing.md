@@ -16,7 +16,7 @@
 
 ## 2. 构建
 
-1. 用英文写发布说明：先一句话概括，再列用户能感受到的变化，最后写 GPU 运行包和权重是否需要重新下载。从 0.14.1 升上来的第一版还要写明：0.14.1 不检查四个必需权重的大小，大小不对的文件现在会显示已损坏，要换成正确的文件或重新下载；想装回 0.14.1 可以直接装，它自己的设置、运行包和权重都没动过，但看不到新版下载到别处、或移动过位置的内容。没在真机上验证的能力写明 Beta 和未验证的范围。格式参考上一版。
+1. 用英文写发布说明：先一句话概括，再列用户能感受到的变化，最后写 GPU 运行包和权重是否需要重新下载。从 0.14.1 升上来的第一版还要写明：0.14.1 不检查四个必需权重的大小，大小不对的文件现在会显示已损坏，要换成正确的文件或重新下载；想装回 0.14.1 可以直接装，它自己的设置、运行包和权重都没动过，但看不到新版下载到别处、或移动过位置的内容；升级后先打开一次 Rift Frame，再到格纳库下载，否则旧内容会重下。没在真机上验证的能力写明 Beta 和未验证的范围。格式参考上一版。
 2. 推送发布分支，再建草稿，目标必须是**完整的提交 SHA**：
 
    ```bash
@@ -53,7 +53,7 @@
 在 `slassgear-home` 仓库操作：
 
 1. `content/downloads.json` 的 `h3-character-studio`：改版本、标签、资产名和离线包说明，在说明列表里加一条以 `<版本>：` 开头的中文更新说明。应用的新版本提示会读这一条。
-2. `node scripts/build.mjs --refresh`，再运行 `node scripts/site-files.mjs upload`，由服务器直接从 GitHub 下载安装包到本站直链。
+2. `node scripts/build.mjs --refresh`，`node scripts/release-records.mjs hash` 算出 SHA-512，再运行 `node scripts/site-files.mjs upload`，由服务器直接从 GitHub 下载安装包到本站直链。更新记录 `downloads/rift-frame/release.json` 由构建生成，部署后格纳库就会向用户提供新版。
 3. 先 `git fetch` 并基于最新的 `origin/main` 重建，再提交、推送、运行 `bash scripts/deploy.sh`。其他工具的会话也会改这个站点，用 `magi-dock sessions` 看有没有人正在部署。
 4. 核对线上：`latest.json` 是新版本；三个本站直链能下载，大小和 Release 一致。
 5. 网盘还没传完时，可以先更新安装包，离线包那一项写明哪个网盘正在上传、暂用联网补齐，传完再改。
@@ -66,6 +66,10 @@
 1. 手动运行 `runtime.yml`，填下一个号码（比 `components.json` 里 `comfy-runtime-cu130` 的 `version` 大一）。它建草稿 `runtime-<号>`，构建两个平台的包，照应用的方式安装并在 CPU 上启动，再上传。
 2. 核对草稿有两个平台的分卷、JSON 和 `SHA256SUMS`，然后 `gh release edit runtime-<号> --draft=false --latest=false`。公开后不能替换。
 3. 用两个 JSON 的内容替换 `components.json` 里对应平台的条目，在 NVIDIA 显卡上从应用里完整生成一段，再合并。其他 SG 工具固定的是同一个运行包，要一起换时在各自仓库改；没换的工具继续用旧的那份，两份会同时占用磁盘。
+
+## 格纳库
+
+格纳库在应用第一次打开前，从安装包的 `resources/studio/source/rift_frame/data/components.json` 读组件清单（0.15.0 起），功能名称取自其中的 `title`。这个位置写在 kakunouko 仓库的 `launcher/catalog.json`；要移动文件，先让格纳库发一版能读两处的。
 
 ## 6. 收尾
 

@@ -1,6 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, shell } = require('electron');
 const { spawn } = require('node:child_process');
-const { createReadStream, createWriteStream, existsSync, mkdirSync, statSync } = require('node:fs');
+const { createReadStream, createWriteStream, existsSync, mkdirSync, realpathSync, statSync } = require('node:fs');
 const os = require('node:os');
 const { Readable } = require('node:stream');
 const path = require('node:path');
@@ -42,6 +42,10 @@ const KIT_OPS = new Set([
 protocol.registerSchemesAsPrivileged([{scheme: 'studio-asset', privileges: {standard: true, secure: true, stream: true}},
   // The matting workshop and the timing editor need fetch, module workers and WASM from its own origin.
   {scheme: 'h3tool', privileges: {standard: true, secure: true, supportFetchAPI: true, stream: true}}]);
+// A terminal or launcher that is an AppImage itself leaves its own name here. The command and the other SG tools would
+// take that file for Rift Frame.
+if (process.env.APPIMAGE && !(process.env.APPDIR && existsSync(process.env.APPDIR)
+  && process.execPath.startsWith(realpathSync(process.env.APPDIR) + path.sep))) delete process.env.APPIMAGE;
 app.setName('Rift Frame');
 let win, worker, prefs, exitFlow, matting, timing, commandLine, updates;
 

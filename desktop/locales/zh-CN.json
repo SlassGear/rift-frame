@@ -593,6 +593,7 @@
   "start.setupBody": "联网下载或导入离线包。需要 NVIDIA 显卡和约 56 GB 空间。",
   "start.setupReady": "H3 已就绪",
   "start.setupReadyBody": "运行环境和权重已就绪，可以从案例或自己的角色图生成。",
+  "start.setupInstalledBody": "运行环境和权重已安装，不用再下载。",
   "start.setupAction": "去准备",
   "start.setupCheck": "查看设置",
   "start.needsH3": "生成需要 H3",

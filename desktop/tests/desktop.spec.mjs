@@ -2218,6 +2218,21 @@ test('a download goes on while Settings is closed, can be cancelled and ends wit
   });
 });
 
+test('the start page asks for no download when everything was installed before the first start',async()=>{
+  await withSetupReplies('light',async({page,settings,initial,update})=>{
+    await settings.getByRole('button',{name:'Close settings'}).click();
+    const card=page.locator('.start-card');
+    await expect(card).toContainText('about 56 GB');
+    const {pack,models,engine}=initial;
+    const all={pack:{...pack,ready:true},models:{...models,ready:true}};
+    await update('state',{...all,h3:{phase:'starting'}});
+    await expect(card).toContainText('Nothing has to be downloaded');
+    await expect(card).toContainText('View setup');
+    await update('state',{...all,engine:{...engine,engine:'tela',tela:{...engine.tela,ready:false}}});
+    await expect(card).toContainText('about 56 GB');
+  });
+});
+
 test('a refusal of Studio itself is worded where the change was asked for',async()=>{
   await withSetupReplies('light',async({settings,reply,calls})=>{
     const sources=settings.getByRole('region',{name:'Download sources',exact:true});
@@ -3999,6 +4014,29 @@ test('settings install the rift-frame command, which works once the app is close
     await section().getByRole('button',{name:'Remove'}).click();
     await expect(section().getByRole('button',{name:'Install command'})).toBeVisible();
     expect(existsSync(file)).toBe(false);
+  } finally {
+    await app.close().catch(()=>{});
+    await rm(data,{recursive:true,force:true});
+  }
+});
+
+test('an installed app tells the launcher where it is, which version it is and where its list of components is', async () => {
+  const executable=process.env.RIFT_FRAME_TEST_EXECUTABLE;
+  test.skip(!executable,'A checkout does not name a program');
+  const data=await mkdtemp(path.join(tmpdir(),'rift-frame-registered-'));
+  await preset(data);
+  // As from a terminal that is an AppImage.
+  const app=await launch(data,{...process.env,APPIMAGE:'/opt/Terminal.AppImage',APPDIR:'/tmp/.mount_Terminal'});
+  try {
+    const entry=async()=>JSON.parse(await readFile(path.join(data,'slassgear/apps/rift-frame.json'),'utf8').catch(()=>'{}'));
+    await expect.poll(async()=>(await entry()).app,{timeout:25_000}).toBe('rift-frame');
+    const row=await entry(), version=JSON.parse(await readFile(path.join(repo,'desktop/package.json'),'utf8')).version;
+    expect(await realpath(row.path)).toBe(await realpath(executable));
+    expect(row.versions[0].version).toBe(version);
+    // The launcher of all SG tools has this place in its catalogue, to read it before the app was ever opened.
+    const list=path.join(path.dirname(executable),'resources/studio/source/rift_frame/data/components.json');
+    expect(await realpath(row.lock)).toBe(await realpath(list));
+    expect(JSON.parse(await readFile(list,'utf8')).app).toBe('rift-frame');
   } finally {
     await app.close().catch(()=>{});
     await rm(data,{recursive:true,force:true});
