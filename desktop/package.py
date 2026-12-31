@@ -137,7 +137,7 @@ def make_desktop(args, stage, scratch, seed):
     shutil.copytree(REPO / PLUGIN, stage / PLUGIN, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.copytree(REPO / "skills", stage / "skills")
     shutil.copytree(REPO / "third_party", stage / "licenses")
-    for file in ("LICENSE", "THIRD_PARTY.md"):
+    for file in ("LICENSE", "LICENSE-VI.md", "THIRD_PARTY.md"):
         shutil.copyfile(REPO / file, stage / "licenses" / file)
     program = fetch_kit(HERE / "kit")
     (stage / "bin").mkdir()

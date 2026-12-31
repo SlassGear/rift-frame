@@ -2,7 +2,7 @@ import {ExternalLinkIcon, XIcon} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle} from '@/components/ui/dialog';
 import {version as studioVersion} from '../package.json';
-import {UnitLogo, UnitPlate} from './slassgear-vi';
+import {UnitLogo, UnitPlate} from 'slassgear-vi/sg-01';
 import {useI18n} from './i18n';
 
 const SLASSGEAR_UNITS = [

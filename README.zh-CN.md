@@ -218,6 +218,7 @@ make wheel
 - **2 年内禁止商业竞品、收费倒卖与收费托管**：每个版本发布后 2 年内，禁止收费倒卖、套壳竞品和收费托管。
 - **满 2 年自动转为 MIT**：每个版本在发布满 2 周年时自动转为 MIT 许可。
 - **你的产出归你所有**：SlassGear 对你创作的动画和图集不主张任何权利或分成。
+- **SlassGear 视觉内容（VI）**：名称、标志、动画和机体图片不在本许可范围内，以后转为 MIT 也不包括，按 [LICENSE-VI.md](LICENSE-VI.md) 使用。
 - **第三方组件与 AI 模型**按 [THIRD_PARTY.md](THIRD_PARTY.md) 所列的原许可（其中 tela 的免费商用有收入门槛）。
 - **旧版本不变**：`v0.11.0` 及更早版本永久保持 MIT，`v0.12.0`–`v0.14.0` 按各自随附的 SlassGear 协议，`v0.14.0` 之后发布的版本采用 `FSL-1.1-MIT`。
 - **ComfyUI 插件**：`comfyui-rift-frame/` 插件仍采用 [MIT](comfyui-rift-frame/LICENSE)。
