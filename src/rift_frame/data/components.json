@@ -533,12 +533,20 @@
   "features": [
     {
       "id": "runtime",
+      "title": {
+        "zh-CN": "H3 运行环境",
+        "en": "H3 runtime"
+      },
       "components": [
         "comfy-runtime-cu130"
       ]
     },
     {
       "id": "h3",
+      "title": {
+        "zh-CN": "H3 模型权重",
+        "en": "H3 model weights"
+      },
       "components": [
         "minimax_h3_fl2va_pruned_int8_convrot",
         "qwen3vl_32b_minimax_h3_int8_convrot",
@@ -548,6 +556,10 @@
     },
     {
       "id": "tela",
+      "title": {
+        "zh-CN": "tela 引擎（可选，省显存）",
+        "en": "tela engine (optional, needs less VRAM)"
+      },
       "components": [
         "tela",
         "ffmpeg-lgpl"
@@ -555,6 +567,10 @@
     },
     {
       "id": "tela-rtx20",
+      "title": {
+        "zh-CN": "tela 引擎（可选，RTX 20 系列，Beta）",
+        "en": "tela engine (optional, RTX 20 series, beta)"
+      },
       "components": [
         "tela",
         "tela-rtx20",
@@ -563,12 +579,20 @@
     },
     {
       "id": "video-tools",
+      "title": {
+        "zh-CN": "FFmpeg 组件（tela 已包含）",
+        "en": "FFmpeg tools (part of the tela engine)"
+      },
       "components": [
         "ffmpeg-lgpl"
       ]
     },
     {
       "id": "reference-motion",
+      "title": {
+        "zh-CN": "参考动作模型（可选）",
+        "en": "Reference motion models (optional)"
+      },
       "components": [
         "sdpose_wholebody_fp16",
         "rt_detr_v4_x_hgnet_fp16",
@@ -577,6 +601,10 @@
     },
     {
       "id": "reference-video",
+      "title": {
+        "zh-CN": "参考视频生成模型（可选）",
+        "en": "Reference video models (optional)"
+      },
       "components": [
         "singularity_h3_ref2va_v1_3_int8",
         "minimax_h3_ref2v_turbo_4step_v0_1"

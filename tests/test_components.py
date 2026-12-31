@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest import mock
 
-from libkakunouko import KitError
+from libkakunouko import Kit, KitError
 
 import support
 from rift_frame import core, setup
@@ -1036,6 +1036,63 @@ class EarlierVersionTests(ComponentsCase):
         place.write_bytes(f"weights of {row['id']}".encode())
         files = {file["id"]: file for file in components.Models(self.connect()).inspect()["files"]}
         self.assertEqual((files[row["id"]]["status"], files[row["id"]]["path"]), ("found", str(place)))
+
+
+class LauncherTests(ComponentsCase):
+    """The launcher of all SG tools reads the same list with a kakunouko of its own, also before the app was ever opened."""
+
+    def launcher(self):
+        kit = Kit(components.kit_program(), self.lock_file, "")
+        self.addCleanup(kit.close)
+        return kit
+
+    def ready(self, found):
+        engine = components.TelaPack(found)
+        return (components.Models(found).inspect()["ready"], components.RuntimePack(found).ready(), engine.ready(),
+                all(group["ready"] for group in components.Models(found).groups().values()))
+
+    def test_every_feature_has_a_name_for_the_launcher(self):
+        for row in setup.components()["features"]:
+            self.assertEqual(set(row["title"]), {"zh-CN", "en"}, row["id"])
+
+    def test_what_the_launcher_downloaded_is_ready_when_the_app_opens(self):
+        launcher = self.launcher()
+        self.serve(launcher)
+        for feature in ("runtime", "h3", "tela", "reference-motion", "reference-video"):
+            launcher.install(feature)
+        self.assertFalse((self.user / "slassgear/apps/rift-frame.json").exists())
+        asked = len(self.asked)
+        found = self.connect()
+        self.assertEqual(self.ready(found), (True,) * 4)
+        for feature in found.features:
+            if feature != "tela-rtx20":
+                self.assertEqual(found.missing_bytes(feature), 0, feature)
+                found.install(feature)
+        self.assertEqual(len(self.asked), asked)
+
+    def test_an_open_app_sees_what_the_launcher_downloads_and_the_other_way_round(self):
+        found, launcher = self.connect(), self.launcher()
+        self.serve(found.kit)
+        self.assertEqual(self.ready(found), (False,) * 4)
+        launcher.install("h3")
+        self.assertTrue(components.Models(found).inspect()["ready"])
+        found.install("runtime")
+        self.assertEqual([row["state"] for row in launcher.status("runtime")], ["ready"])
+
+    def test_the_weights_of_0141_are_used_after_the_launcher_downloaded_some(self):
+        earlier = self.root / "chosen in 0.14.1"
+        self.weights(earlier)
+        core.write_json(self.home / "models.json", {"root": str(earlier), "selected_root": str(earlier)})
+        launcher = self.launcher()
+        self.serve(launcher)
+        launcher.install("h3")
+        self.weights(earlier, "reference-motion")
+        asked = len(self.asked)
+        found = self.connect()
+        models = components.Models(found)
+        self.assertTrue(models.inspect()["ready"] and models.groups()["reference-motion"]["ready"])
+        found.install("reference-motion")
+        self.assertEqual(len(self.asked), asked)
 
 
 class Rtx20Tests(ComponentsCase):
