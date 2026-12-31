@@ -218,6 +218,7 @@ Rift Frame is licensed under the **[Functional Source License, Version 1.1, MIT 
 - **No commercial competing use, paid reselling, or hosted substitutes**: For 2 years from each version's release, you may not sell it, repackage or rebrand it as a competing commercial product, or offer it as a paid hosted service.
 - **Converts to MIT after 2 years**: Each version automatically becomes available under the MIT License on the second anniversary of its release.
 - **Your outputs**: SlassGear claims no rights or royalties over what you create.
+- **SlassGear visual identity**: the names, logos, animations and machine artwork are not covered by this license, nor by MIT later. They are under [LICENSE-VI.md](LICENSE-VI.md).
 - **Third-party components and models** remain under their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md) (note that tela's free commercial use has a revenue threshold).
 - **Earlier versions**: Versions up to `v0.11.0` stay under MIT permanently; `v0.12.0`–`v0.14.0` remain under the SlassGear license shipped with them; versions released after `v0.14.0` use `FSL-1.1-MIT`.
 - **ComfyUI plugin**: `comfyui-rift-frame/` remains under [MIT](comfyui-rift-frame/LICENSE).

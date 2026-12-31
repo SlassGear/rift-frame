@@ -73,7 +73,7 @@ class LicenseFilesTest(SmallComponents, unittest.TestCase):
                                       self.root, self.root, None)
         self.assertTrue((self.root / "bin" / KIT.name).is_file())
         self.assertTrue((self.root / "licenses/kakunouko-THIRD_PARTY.txt").is_file())
-        for name in ("LICENSE", "THIRD_PARTY.md"):
+        for name in ("LICENSE", "LICENSE-VI.md", "THIRD_PARTY.md"):
             self.assertEqual((self.root / "licenses" / name).read_bytes(), (REPO / name).read_bytes())
         self.assertTrue((self.root / "comfyui-rift-frame/LICENSE").read_text(encoding="utf-8").startswith("MIT License"))
         self.assertTrue((self.root / "comfyui-rift-frame/__init__.py").is_file())
