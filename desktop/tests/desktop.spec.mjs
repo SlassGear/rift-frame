@@ -2218,6 +2218,21 @@ test('a download goes on while Settings is closed, can be cancelled and ends wit
   });
 });
 
+test('the start page asks for no download when everything was installed before the first start',async()=>{
+  await withSetupReplies('light',async({page,settings,initial,update})=>{
+    await settings.getByRole('button',{name:'Close settings'}).click();
+    const card=page.locator('.start-card');
+    await expect(card).toContainText('about 56 GB');
+    const {pack,models,engine}=initial;
+    const all={pack:{...pack,ready:true},models:{...models,ready:true}};
+    await update('state',{...all,h3:{phase:'starting'}});
+    await expect(card).toContainText('Nothing has to be downloaded');
+    await expect(card).toContainText('View setup');
+    await update('state',{...all,engine:{...engine,engine:'tela',tela:{...engine.tela,ready:false}}});
+    await expect(card).toContainText('about 56 GB');
+  });
+});
+
 test('a refusal of Studio itself is worded where the change was asked for',async()=>{
   await withSetupReplies('light',async({settings,reply,calls})=>{
     const sources=settings.getByRole('region',{name:'Download sources',exact:true});

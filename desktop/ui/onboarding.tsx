@@ -66,13 +66,15 @@ export function NextStep({project,state,cards,current,onJump,onH3Settings,onImpo
 export function StartCards({state,onSetup}:{state?:State;onSetup:()=>void}) {
   const {t}=useI18n();
   const phase=state?.h3?.phase??'checking';
+  // Another SG tool or the launcher may have downloaded everything before the first start.
+  const installed=!!state&&state.pack.ready&&state.models.ready&&(state.engine?.engine!=='tela'||state.engine.tela.ready);
   return <div className="start-cards">
     <button type="button" className="start-card" onClick={onSetup} data-phase={phase}
       aria-label={t(phase==='ready'?'start.setupReady':'start.setupTitle')} aria-describedby="start-setup-body">
       <span><small className="eyebrow">{t('start.setupEyebrow')}</small>
         <strong>{t(phase==='ready'?'start.setupReady':'start.setupTitle')}</strong>
-        <small id="start-setup-body">{t(phase==='ready'?'start.setupReadyBody':'start.setupBody')}</small></span>
-      <span className="start-cta">{t(phase==='ready'?'start.setupCheck':'start.setupAction')}</span>
+        <small id="start-setup-body">{t(phase==='ready'?'start.setupReadyBody':installed?'start.setupInstalledBody':'start.setupBody')}</small></span>
+      <span className="start-cta">{t(phase==='ready'||installed?'start.setupCheck':'start.setupAction')}</span>
     </button>
   </div>;
 }
