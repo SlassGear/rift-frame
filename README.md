@@ -239,7 +239,7 @@ Motion generation uses MiniMax H3. By using these features you agree to the [Min
 - **[SG-01 Rift Frame](https://github.com/SlassGear/rift-frame)** *(this repo)* — Offline-first pixel character animation workshop (`#F43F5E`)
 - **[SG-02 Null Matte](https://github.com/SlassGear/null-matte)** — Browser-local sprite sheet chroma-key & alpha-matting workbench (`#22D3EE`)
 - **[SG-03 Tape Deck](https://github.com/SlassGear/tape-deck)** — Local-first AI music & SFX workshop powered by ACE-Music (`#4ADE80`)
-- **[SG-04 Shot Rail](https://github.com/SlassGear/shot-rail-releases)** — Local AI video director's desk on one timeline (`#A855F7`)
+- **[SG-04 Shot Rail](https://slassgear.com/en/tools/shot-rail/)** — Local AI video director's desk on one timeline (`#A855F7`)
 - **[SG-05 The Silent Cartographer](https://github.com/SlassGear/silent-cartographer)** — Local image & style workshop for game and concept art (`#3B82F6`)
 - **[SG-06 Beat Cel](https://github.com/SlassGear/beat-cel)** — Browser-local frame timing editor for pixel animation (`#F472B6`)
 

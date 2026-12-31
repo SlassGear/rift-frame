@@ -239,7 +239,7 @@ make wheel
 - **[SG-01 Rift Frame](https://github.com/SlassGear/rift-frame)** *（本仓库）* — 像素角色工坊 · 离线优先像素角色动画工坊 (`#F43F5E`)
 - **[SG-02 Null Matte](https://github.com/SlassGear/null-matte)** — 序列帧抠图工坊 · 浏览器本地序列帧抠图工具 (`#22D3EE`)
 - **[SG-03 Tape Deck](https://github.com/SlassGear/tape-deck)** — 本地作曲工坊 · 离线本地 AI 游戏音乐与音效工坊 (`#4ADE80`)
-- **[SG-04 Shot Rail](https://github.com/SlassGear/shot-rail-releases)** — 视频导演台 · 单时间轴本地 AI 视频制作工具 (`#A855F7`)
+- **[SG-04 Shot Rail](https://slassgear.com/tools/shot-rail/)** — 视频导演台 · 单时间轴本地 AI 视频制作工具 (`#A855F7`)
 - **[SG-05 The Silent Cartographer](https://github.com/SlassGear/silent-cartographer)** — 安静制图机 · 本地游戏美术与概念设计工坊 (`#3B82F6`)
 - **[SG-06 Beat Cel](https://github.com/SlassGear/beat-cel)** — 像素动画节拍台 · 浏览器本地像素动画抽帧与节拍工具 (`#F472B6`)
 
