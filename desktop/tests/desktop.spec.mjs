@@ -2521,8 +2521,11 @@ test('the program is back after an update that broke while it replaced it',async
     // A file of that name that the user has is left alone.
     await writeFile(second,'mine');
     await keep();
+    await rm(program);
     await app.evaluate(()=>globalThis.putBack());
+    expect(await readFile(program,'utf8')).toBe('new');
     expect(await readFile(second,'utf8')).toBe('mine');
+    expect(existsSync(`${second}-2`)).toBe(false);
   } finally {
     await cleanupDesktop(app);
     await rm(root,{recursive:true,force:true,maxRetries:3});
