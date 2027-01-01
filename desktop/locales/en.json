@@ -386,7 +386,7 @@
   "error.preferences": "Could not save these settings.",
   "error.details": "Technical details",
   "error.emptyFolder": "Choose an empty folder for a new project.",
-  "error.programFolder": "{path} is inside the program folder of Rift Frame. An update or uninstall deletes that folder with everything in it, so choose a folder outside {program}.",
+  "error.programFolder": "{path} is inside the program folder of Rift Frame, which is only for the program's own files. Choose a folder outside {program}.",
   "error.exportNeedsSize": "There is no {size} × {size} version of {label}. Reprocess it at {size} × {size}, or leave that size out of the export.",
   "error.exportNoOriginal": "{label} has no frames before processing that match it (a motion correction moved its pixels, or the frames are no longer in the project), so the original size cannot be exported. Turn off “Original size” in the export parameters.",
   "error.notProject": "This folder does not contain a Studio project.",

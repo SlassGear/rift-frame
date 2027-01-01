@@ -42,8 +42,8 @@ def refuse_program_folder(folder):
         return
     program, chosen = studio.parents[1], Path(os.path.realpath(folder))
     if any(place.exists() and place.samefile(program) for place in (chosen, *chosen.parents)):
-        raise Notice("error.programFolder", f"{folder} is inside the program folder of Rift Frame, which an update or uninstall deletes "
-                     f"with everything in it. Choose a folder outside {program}", {"path": str(folder), "program": str(program)})
+        raise Notice("error.programFolder", f"{folder} is inside the program folder of Rift Frame, which is only for the program's "
+                     f"own files. Choose a folder outside {program}", {"path": str(folder), "program": str(program)})
 
 
 def user_data():

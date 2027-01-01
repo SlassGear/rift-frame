@@ -1,6 +1,6 @@
 {
   "name": "rift-frame-desktop",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "private": true,
   "description": "SG-01 Rift Frame: pixel character animation desktop workshop",
   "desktopName": "io.github.slassgear.rift-frame.desktop",
@@ -15,8 +15,8 @@
     "test": "node tests/headless.mjs"
   },
   "dependencies": {
-    "@slassgear/libkakunouko-electron": "https://github.com/SlassGear/kakunouko/releases/download/v0.1.1/slassgear-libkakunouko-electron-0.1.1.tgz",
-    "@slassgear/libkakunouko-react": "https://github.com/SlassGear/kakunouko/releases/download/v0.1.1/slassgear-libkakunouko-react-0.1.1.tgz",
+    "@slassgear/libkakunouko-electron": "https://github.com/SlassGear/kakunouko/releases/download/v0.1.2/slassgear-libkakunouko-electron-0.1.2.tgz",
+    "@slassgear/libkakunouko-react": "https://github.com/SlassGear/kakunouko/releases/download/v0.1.2/slassgear-libkakunouko-react-0.1.2.tgz",
     "@xyflow/react": "13.0.3",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
@@ -49,6 +49,7 @@
     "extraResources": [{"from": "resources", "to": "studio"}, {"from": "cli-path.ps1", "to": "cli-path.ps1"},
       {"from": "node_modules/@slassgear/libkakunouko-electron/THIRD_PARTY.txt", "to": "studio/licenses/kakunouko-electron-THIRD_PARTY.txt"}],
     "win": {"icon": "branding/icon.ico", "target": [{"target": "nsis", "arch": ["x64"]}]},
+    "afterPack": "node_modules/@slassgear/libkakunouko-electron/nsis/installed-files.cjs",
     "nsis": {"include": "installer/uninstall-cli.nsh", "installerIcon": "branding/icon.ico", "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true},
     "linux": {"icon": "branding/icons", "syncDesktopName": true, "target": [{"target": "AppImage", "arch": ["x64"]}, {"target": "tar.gz", "arch": ["x64"]}], "category": "Graphics", "maintainer": "SlassGear (winkidney)"}
   }

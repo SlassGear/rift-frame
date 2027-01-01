@@ -386,7 +386,7 @@
   "error.preferences": "未能保存这些设置。",
   "error.details": "技术详情",
   "error.emptyFolder": "请为新项目选择一个空文件夹。",
-  "error.programFolder": "{path} 在 Rift Frame 的程序文件夹里。更新或卸载会删除那个文件夹和里面的所有内容，请选择 {program} 以外的文件夹。",
+  "error.programFolder": "{path} 在 Rift Frame 的程序文件夹里，那里只放程序自己的文件。请选择 {program} 以外的文件夹。",
   "error.exportNeedsSize": "{label} 没有 {size} × {size} 的成品。请勾选 {size} × {size} 后从原片重新加工，或在导出参数里去掉这个尺寸。",
   "error.exportNoOriginal": "{label} 没有能对上成品的加工前帧（用了动作修正，或原片已不在项目里），无法导出原始尺寸。请在导出参数里取消「原始尺寸」。",
   "error.notProject": "此文件夹中没有 Studio 项目。",

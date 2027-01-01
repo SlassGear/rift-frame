@@ -24,7 +24,7 @@ jobs:
           - runner: windows-2025
             os: windows
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: write
     defaults:
@@ -63,6 +63,14 @@ jobs:
         run: npm --prefix desktop run pack
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: The user's files in the program folder survive an update from published versions and uninstalling
+        if: matrix.os == 'windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for tag in v0.14.1 v0.15.0; do gh release download "$tag" -p 'Rift-Frame-*-win-x64.exe' -D "$RUNNER_TEMP/older"; done
+          node desktop/node_modules/@slassgear/libkakunouko-electron/nsis/check-installer.mjs desktop/release/Rift-Frame-*-win-x64.exe "$RUNNER_TEMP"/older/*.exe
       - name: Stage release assets against the exact tested commit
         id: stage
         env:
