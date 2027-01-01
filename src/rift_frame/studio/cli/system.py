@@ -247,16 +247,30 @@ def bundle(args, session):
     return {"installed": True, **result}
 
 
+def chosen_folders(words, reference):
+    """What may be the folder for files that must stay. Options may stand anywhere and have values of their own, so these are
+    all words that are an absolute path or are there; only when none is, a folder still to be made can be any of them."""
+    given = []
+    for at, pair in enumerate(zip(words, words[1:])):
+        if pair in (("locations", "set"), ("locations", "move")):
+            given = words[at + 2:]
+            if kind := next((word for word in given if word in ("models", "components", "updates")), None):
+                given.remove(kind)
+        elif pair[0] in ("use", "adopt"):
+            given = words[at + 2:]
+        elif reference and pair == ("bundle", "import"):
+            given = words[at + 2:]
+        if given:
+            break
+    return [word for word in given if Path(word).is_absolute() or Path(word).exists()] or given
+
+
 def kakunouko(args):
     """Hand the rest of the line to the program that keeps models and packs, for this app's components."""
     if ("bundle", "create") in zip(args.arguments, args.arguments[1:]):
         raise Notice("cli.usage", "Use `setup bundle FOLDER --create`: it also puts the licenses into the bundle")
     words = [value for value in args.arguments if not value.startswith("-")]
-    placing = [words[at + 2:][-1:] for at, pair in enumerate(zip(words, words[1:])) if pair in (("locations", "set"), ("locations", "move"))]
-    placing += [words[words.index(name) + 2:][:1] for name in ("use", "adopt") if name in words]
-    if "--reference" in args.arguments:
-        placing.append(words[-1:])
-    for folder in (folder for found in placing for folder in found):
+    for folder in chosen_folders(words, "--reference" in args.arguments):
         resources.refuse_program_folder(folder)
     # What an earlier version installed must be known to it, before it moves, removes or downloads anything.
     found = components.Components(resources.default_home())
