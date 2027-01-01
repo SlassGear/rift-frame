@@ -29,7 +29,7 @@
 ## 3. 公开
 
 1. 两个平台都成功后核对草稿：3 个安装包、Windows `.blockmap`、两份 `SHA256SUMS`。只看文件是否齐全，不用再核对 SHA-256。
-2. `components.json` 里 GPU 运行包、RTX 20 系的 tela 库和 FFmpeg 指向的 Release 必须已经公开。它们的文件不能重新构建或替换，因为校验值写在应用里。升级 tela 时先用 `tela-rtx20.yml` 构建，在新标签下另建一个 Pre-release。
+2. `components.json` 里 GPU 运行包、RTX 20 系的 tela 库和 FFmpeg 指向的 Release 必须已经公开。它们的文件不能重新构建或替换，因为校验值写在应用里。升级 tela 时先用 `tela-rtx20.yml` 构建，在新标签下另建一个 Pre-release。换了运行包、tela 或 FFmpeg 的版本，先把文件原样传到清单里的 ModelScope 地址，150 MB 以内的再传到 slassgear.com。然后运行 `python desktop/verify_sources.py`，它用范围请求核对每个下载地址能否访问、大小是否正确。
 3. `gh release edit v<版本> --draft=false --latest`。Pre-release 改用 `--prerelease --latest=false`，并跳过第 4、5 步。
 4. 发布分支开 PR，用 **merge commit** 合回 `main`，让标签留在主线历史里，然后删除远端分支。
 5. 在 `main` 上手动运行 `verify-desktop.yml`。它照应用的方式安装固定版本的 GPU 运行包，不用改文件。
@@ -52,10 +52,10 @@
 
 在 `slassgear-home` 仓库操作：
 
-1. `content/downloads.json` 的 `h3-character-studio`：改版本、标签、资产名和离线包说明，在说明列表里加一条以 `<版本>：` 开头的中文更新说明。应用的新版本提示会读这一条。
-2. `node scripts/build.mjs --refresh`，`node scripts/release-records.mjs hash` 算出 SHA-512，再运行 `node scripts/site-files.mjs upload`，由服务器直接从 GitHub 下载安装包到本站直链。更新记录 `downloads/rift-frame/release.json` 由构建生成，部署后格纳库就会向用户提供新版。
+1. `content/downloads.json` 的 `h3-character-studio`：改版本、标签、资产名和离线包说明，在说明列表里加一条以 `<版本>：` 开头的中文更新说明。0.15.1 及更早版本的新版本提示会读这一条。
+2. `node scripts/build.mjs --refresh`，`node scripts/release-records.mjs hash` 算出 SHA-512，再运行 `node scripts/site-files.mjs upload`，由服务器直接从 GitHub 下载安装包到本站直链。更新记录 `downloads/rift-frame/release.json` 由构建生成，部署后格纳库和应用内更新（0.15.2 起）就会向用户提供新版。
 3. 先 `git fetch` 并基于最新的 `origin/main` 重建，再提交、推送、运行 `bash scripts/deploy.sh`。其他工具的会话也会改这个站点，用 `magi-dock sessions` 看有没有人正在部署。
-4. 核对线上：`latest.json` 是新版本；三个本站直链能下载，大小和 Release 一致。
+4. 核对线上：`latest.json` 和 `downloads/rift-frame/release.json` 都是新版本；三个本站直链能下载，大小和 Release 一致。
 5. 网盘还没传完时，可以先更新安装包，离线包那一项写明哪个网盘正在上传、暂用联网补齐，传完再改。
 6. 两个网盘都核对无误、官网也指向新版后，请两个助手删除旧版的 `rift-frame-offline-<旧版本>-windows` 子文件夹。只删子文件夹，删掉总文件夹会让分享链接失效。助手会在自己的会话里请用户确认，删完要再核对一次新版。
 
@@ -65,7 +65,7 @@
 
 1. 手动运行 `runtime.yml`，填下一个号码（比 `components.json` 里 `comfy-runtime-cu130` 的 `version` 大一）。它建草稿 `runtime-<号>`，构建两个平台的包，照应用的方式安装并在 CPU 上启动，再上传。
 2. 核对草稿有两个平台的分卷、JSON 和 `SHA256SUMS`，然后 `gh release edit runtime-<号> --draft=false --latest=false`。公开后不能替换。
-3. 用两个 JSON 的内容替换 `components.json` 里对应平台的条目，在 NVIDIA 显卡上从应用里完整生成一段，再合并。其他 SG 工具固定的是同一个运行包，要一起换时在各自仓库改；没换的工具继续用旧的那份，两份会同时占用磁盘。
+3. 把分卷原样传到 JSON 里的 ModelScope 地址，用 JSON 的内容替换 `components.json` 里对应平台的条目，在 NVIDIA 显卡上从应用里完整生成一段，再合并。其他 SG 工具固定的是同一个运行包，要一起换时在各自仓库改；没换的工具继续用旧的那份，两份会同时占用磁盘。
 
 ## 格纳库
 

@@ -20,6 +20,7 @@ from rift_frame.workflow import COMFY_REVISION, NODE_REVISION
 PYTHON_VERSION = "3.12.12"
 KIT_LOCK = HERE / "kit.lock.json"
 RUNTIME_PACK = "comfy-runtime-cu130"  # its id in data/components.json
+MODELSCOPE = "https://modelscope.cn/models/winkidney/slassgear-components/resolve/master/"  # copies for mainland China
 PACK_LIMIT = 1536 * 1024**2
 OS = "windows" if sys.platform == "win32" else "linux"
 
@@ -181,11 +182,13 @@ def make_runtime(args, stage, scratch, seed):
     args.output.mkdir(parents=True, exist_ok=True)
     parts = chunk(archive, args.output, prefix)
     archive.unlink()
-    # Replaces the entry of this platform in src/rift_frame/data/components.json once the release is public.
+    # Replaces the entry of this platform in src/rift_frame/data/components.json once the release is public and the
+    # parts are copied to ModelScope.
     row = dict(id=RUNTIME_PACK, version=args.version, platform=platform, kind="pack", license="GPL-3.0 and others",
                format="tar.gz", checks=[f"python/{py(Path()).as_posix()}", "sources/comfy/main.py",
                                         "sources/birefnet/birefnet/models/birefnet.py"],
-               files=parts, sources=[dict(type="github", repo="SlassGear/rift-frame", tag=tag)])
+               files=parts, sources=[dict(type="url", base=f"{MODELSCOPE}{RUNTIME_PACK}/{args.version}/"),
+                                     dict(type="github", repo="SlassGear/rift-frame", tag=tag)])
     (args.output / (prefix + ".json")).write_text(json.dumps(row, indent=2) + "\n", encoding="utf-8")
 
 

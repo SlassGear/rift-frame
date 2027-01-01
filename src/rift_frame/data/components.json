@@ -29,6 +29,10 @@
       ],
       "sources": [
         {
+          "type": "url",
+          "base": "https://modelscope.cn/models/winkidney/slassgear-components/resolve/master/comfy-runtime-cu130/1/"
+        },
+        {
           "type": "github",
           "repo": "SlassGear/rift-frame",
           "tag": "v0.14.1"
@@ -73,6 +77,10 @@
       ],
       "sources": [
         {
+          "type": "url",
+          "base": "https://modelscope.cn/models/winkidney/slassgear-components/resolve/master/comfy-runtime-cu130/1/"
+        },
+        {
           "type": "github",
           "repo": "SlassGear/rift-frame",
           "tag": "v0.14.1"
@@ -105,6 +113,14 @@
         }
       ],
       "sources": [
+        {
+          "type": "url",
+          "base": "https://modelscope.cn/models/winkidney/slassgear-components/resolve/master/ffmpeg-lgpl/n8.1.4-18-g22b33bc196/"
+        },
+        {
+          "type": "url",
+          "base": "https://slassgear.com/files/sg-ffmpeg-lgpl/n8.1.4-18-g22b33bc196/"
+        },
         {
           "type": "github",
           "repo": "SlassGear/rift-frame",
@@ -139,6 +155,14 @@
       ],
       "sources": [
         {
+          "type": "url",
+          "base": "https://modelscope.cn/models/winkidney/slassgear-components/resolve/master/ffmpeg-lgpl/n8.1.4-18-g22b33bc196/"
+        },
+        {
+          "type": "url",
+          "base": "https://slassgear.com/files/sg-ffmpeg-lgpl/n8.1.4-18-g22b33bc196/"
+        },
+        {
           "type": "github",
           "repo": "SlassGear/rift-frame",
           "tag": "v0.4.1"
@@ -171,6 +195,10 @@
         }
       ],
       "sources": [
+        {
+          "type": "url",
+          "base": "https://modelscope.cn/models/winkidney/slassgear-components/resolve/master/tela/v0.5.26/"
+        },
         {
           "type": "github",
           "repo": "sfumato-ai/tela",
@@ -205,6 +233,10 @@
       ],
       "sources": [
         {
+          "type": "url",
+          "base": "https://modelscope.cn/models/winkidney/slassgear-components/resolve/master/tela/v0.5.26/"
+        },
+        {
           "type": "github",
           "repo": "sfumato-ai/tela",
           "tag": "v0.5.26"
@@ -237,6 +269,14 @@
       ],
       "sources": [
         {
+          "type": "url",
+          "base": "https://modelscope.cn/models/winkidney/slassgear-components/resolve/master/tela-rtx20/v0.5.26/"
+        },
+        {
+          "type": "url",
+          "base": "https://slassgear.com/files/sg-tela-rtx20/v0.5.26/"
+        },
+        {
           "type": "github",
           "repo": "SlassGear/rift-frame",
           "tag": "tela-v0.5.26-rtx20"
@@ -261,6 +301,14 @@
         }
       ],
       "sources": [
+        {
+          "type": "url",
+          "base": "https://modelscope.cn/models/winkidney/slassgear-components/resolve/master/tela-rtx20/v0.5.26/"
+        },
+        {
+          "type": "url",
+          "base": "https://slassgear.com/files/sg-tela-rtx20/v0.5.26/"
+        },
         {
           "type": "github",
           "repo": "SlassGear/rift-frame",

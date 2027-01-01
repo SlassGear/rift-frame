@@ -1322,6 +1322,8 @@
   "setup.offlineHint": "这台电脑没有网络？可以在下面导入离线包。",
   "h3Setup.changing": "正在更改模型或运行环境，完成后会重新检查 H3。",
   "h3Setup.componentsFailed": "无法检查模型和运行环境。",
+  "update.notInstalled": "更新没有装上",
+  "update.notInstalledDetail": "Rift Frame 会以原来的版本重新打开。请确认磁盘空间足够、程序所在文件夹可以写入，再试一次，或到下载页下载新版。",
   "update.appPrivacy": "读取官网的版本信息，最多每 6 小时一次，不发送任何个人或项目信息。你点击之后才会下载和安装。",
   "setup.diskAway": "这些文件所在的磁盘没有连接。请重新连接，或在下面另选文件夹；在此之前不会重新下载。",
   "keyframes.title": "首帧、中间帧与尾帧",

@@ -1322,6 +1322,8 @@
   "setup.offlineHint": "No network on this computer? Import an offline bundle below.",
   "h3Setup.changing": "Models or the runtime are being changed. H3 is checked again afterwards.",
   "h3Setup.componentsFailed": "Models and the runtime could not be checked.",
+  "update.notInstalled": "The update was not installed",
+  "update.notInstalledDetail": "Rift Frame opens again in the version you had. Check that there is enough space and that its folder can be written to, then try again, or get the new version from the download page.",
   "update.appPrivacy": "Reads the version record of slassgear.com, at most every 6 hours. Nothing about you or your projects is sent. Nothing is downloaded or installed until you click.",
   "setup.diskAway": "The disk that holds these files is not connected. Connect it, or choose another folder below. Nothing is downloaded again meanwhile.",
   "keyframes.title": "Start, middle and end pictures",

@@ -22,16 +22,21 @@ function withoutWayland(env) {
   return copy;
 }
 
-async function launch(data,env=process.env) {
+// In place of desktop/update.json, so that no test reads the real release record. An installed app takes either one
+// as updates turned off.
+const updateConfig=name=>path.join(import.meta.dirname,'fixtures',`update-${name}.json`);
+
+async function launch(data,env=process.env,flags=[]) {
   const executablePath = process.env.RIFT_FRAME_TEST_EXECUTABLE;
   // Models and packs of other SG tools, and what another test installed, stay out of it. headless.mjs moves the home.
   if(env.SLASSGEAR_HOME===process.env.SLASSGEAR_HOME)env={...env,SLASSGEAR_HOME:path.join(data,'slassgear')};
-  const app=await electron.launch({args:[...(executablePath?[]:['.']),`--user-data-dir=${data}`,...headless],
+  const app=await electron.launch({args:[...flags,...(executablePath?[]:['.']),`--user-data-dir=${data}`,...headless],
     ...(executablePath?{executablePath}:{}),env:withoutWayland({...env,RIFT_FRAME_NO_ONLINE_LIBRARY:'1',
       // Never the developer's own `rift-frame` command.
       RIFT_FRAME_CLI_DIR:env.RIFT_FRAME_CLI_DIR??path.join(data,'bin'),
       // Never ask the real website for a newer release; a refused connection reads as offline.
-      RIFT_FRAME_UPDATE_URL:env.RIFT_FRAME_UPDATE_URL??'https://127.0.0.1:9/latest.json'}),timeout:45_000});
+      RIFT_FRAME_UPDATE_URL:env.RIFT_FRAME_UPDATE_URL??'https://127.0.0.1:9/latest.json',
+      RIFT_FRAME_UPDATE_CONFIG:env.RIFT_FRAME_UPDATE_CONFIG??updateConfig('unreachable')}),timeout:45_000});
   await expect.poll(()=>app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0]?.isVisible())).toBe(true);
   app.context().setDefaultTimeout(25_000);
   return app;
@@ -2295,7 +2300,7 @@ test('a newer release on slassgear.com shows a notice that only opens the downlo
   try {
     await writeFile(path.join(root,'studio-preferences.json'),
       JSON.stringify({locale:'en',theme:'light',updateCheck:'yes',skippedUpdate:'v0.7.1'}));
-    app=await launch(root);
+    app=await launch(root,{...process.env,RIFT_FRAME_UPDATE_CONFIG:updateConfig('none')});
     const page=await app.firstWindow();
     // Unreadable stored values fall back to checking at startup with nothing skipped; invalid changes are refused.
     expect(await page.evaluate(()=>window.studio.preferences())).toMatchObject({updateCheck:true,skippedUpdate:''});
@@ -2406,6 +2411,123 @@ test('updates inside the app offer only what a valid record names',async({},test
   } finally {
     await cleanupDesktop(app);
     server.close();
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
+test('an update waits for unsaved edits and running work, and one that fails leaves the app usable',async()=>{
+  test.skip(!!process.env.RIFT_FRAME_TEST_EXECUTABLE,'An installed app runs these tests with updates turned off');
+  const root=await mkdtemp(path.join(tmpdir(),'rift-frame-update-wait-'));
+  // A checkout has nothing to replace, so this stands in for the updater: it asks once whether it may install, and then
+  // gives up. What is tested is the app's answer.
+  const updater=path.join(root,'updater.cjs');
+  await writeFile(updater,`
+    const Module=require('node:module'), load=Module._load;
+    Module._load=function(request,...rest){
+      if(!request.endsWith('libkakunouko-electron.cjs'))return load.call(this,request,...rest);
+      return {createUpdater:({busy,shutdown})=>{
+        const asked=globalThis.askedToInstall=[];
+        return {state:{state:'ready',version:'99.0.0'},notices:[],onChange(){},check:async()=>{},previous:async()=>null,
+          installAndRestart:async()=>{
+          const reason=await busy();
+          asked.push(reason);
+          if(reason===null&&globalThis.installerFails)await shutdown();
+        }};
+      }};
+    };`);
+  const held=new Set();
+  const server=createServer((_,response)=>{held.add(response);}).listen(0,'127.0.0.1');
+  await once(server,'listening');
+  let app;
+  try {
+    await preset(root);
+    app=await launch(root,{...process.env,RIFT_FRAME_DEV_RUNTIME:''},['-r',updater]);
+    const page=await app.firstWindow();
+    const asked=()=>app.evaluate(()=>globalThis.askedToInstall);
+    const install=async()=>{await page.evaluate(()=>window.studio.update('installAndRestart'));return (await asked()).at(-1);};
+    const kit=(number,method,params)=>page.evaluate(([number,method,params])=>window.studio.kit(number,method,params,()=>{}),[number,method,params]);
+    await h3Checked(page);
+
+    // Staying with the edits means no installation.
+    await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_,options)=>{globalThis.question=options;return {response:options.cancelId};};});
+    await page.evaluate(()=>window.studio.pendingEdits({project:'edited'}));
+    await install();
+    expect(await app.evaluate(()=>globalThis.question.message)).toBe('Save your edits before leaving this project?');
+    expect(await asked()).toEqual([]);
+    await page.evaluate(()=>window.studio.pendingEdits(null));
+
+    // A download that hangs is running work.
+    const address=`http://127.0.0.1:${server.address().port}/`;
+    expect(await kit(1,'mirrors.set',{models:address,packs:address})).toMatchObject({result:{}});
+    const download=kit(2,'install',{feature:'video-tools'});
+    await expect.poll(()=>held.size).toBeGreaterThan(0);
+    expect(await install()).toBe('task');
+    await page.evaluate(()=>window.studio.kitCancel(2));
+    expect(await download).toMatchObject({problem:{}});
+
+    // The worker starts nothing new once it said that nothing runs; after the failed update it must work again.
+    await expect.poll(install).toBe(null);
+    expect(await kit(3,'locations.get',{})).toMatchObject({result:{}});
+
+    // Edits that were given up for an update that was then not installed are still asked about.
+    await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_,options)=>{globalThis.question=options;return {response:globalThis.answer};};globalThis.answer=1;});
+    await page.evaluate(()=>window.studio.pendingEdits({project:'edited'}));
+    expect(await install()).toBe(null);
+    await app.evaluate(()=>{globalThis.question=null;globalThis.answer=2;});
+    await app.evaluate(({app})=>app.quit());
+    await expect.poll(()=>app.evaluate(()=>globalThis.question?.message)).toBe('Save your edits before leaving this project?');
+    expect(await kit(4,'locations.get',{})).toMatchObject({result:{}});
+
+    // An installer that does not start: the app says so and comes back, also after an exit that was stopped before.
+    await app.evaluate(({app})=>{globalThis.installerFails=true;globalThis.answer=1;app.relaunch=()=>console.log('relaunched');});
+    const said=[];
+    app.on('console',message=>said.push(message.text()));
+    const closed=app.waitForEvent('close');
+    await page.evaluate(()=>{void window.studio.update('installAndRestart');});
+    await closed;
+    expect(said).toContain('relaunched');
+  } finally {
+    await cleanupDesktop(app);
+    for(const response of held)response.destroy();
+    server.close();
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
+test('the program is back after an update that broke while it replaced it',async()=>{
+  test.skip(process.platform!=='linux','Only an AppImage is replaced by the app itself');
+  const root=await mkdtemp(path.join(tmpdir(),'rift-frame-put-back-'));
+  const program=path.join(root,'Rift Frame.AppImage'), second=`${program}.before-update`;
+  const hook=path.join(root,'hook.cjs');
+  await writeFile(hook,`globalThis.keepProgram=require(${JSON.stringify(path.resolve(import.meta.dirname,'../updates.cjs'))}).keepProgram;`);
+  await writeFile(program,'old');
+  let app;
+  try {
+    app=await launch(root,process.env,['-r',hook]);
+    const keep=()=>app.evaluate((_,program)=>{globalThis.putBack=globalThis.keepProgram(program);},program);
+    await keep();
+    await rm(program);
+    await writeFile(program,'half');
+    await app.evaluate(()=>globalThis.putBack());
+    expect(await readFile(program,'utf8')).toBe('old');
+    expect(existsSync(second)).toBe(false);
+    // Installed: the new one stays.
+    await keep();
+    await rm(program);
+    await writeFile(program,'new');
+    await app.evaluate(({autoUpdater})=>{autoUpdater.emit('before-quit-for-update');globalThis.putBack();});
+    expect(await readFile(program,'utf8')).toBe('new');
+    expect(existsSync(second)).toBe(false);
+    // A file of that name that the user has is left alone.
+    await writeFile(second,'mine');
+    await keep();
+    await rm(program);
+    await app.evaluate(()=>globalThis.putBack());
+    expect(await readFile(program,'utf8')).toBe('new');
+    expect(await readFile(second,'utf8')).toBe('mine');
+    expect(existsSync(`${second}-2`)).toBe(false);
+  } finally {
+    await cleanupDesktop(app);
     await rm(root,{recursive:true,force:true,maxRetries:3});
   }
 });
@@ -3781,7 +3903,7 @@ async function launchInAppData(config, env={}) {
   const executablePath=process.env.RIFT_FRAME_TEST_EXECUTABLE;
   return electron.launch({args:[...(executablePath?[]:['.']),...headless],...(executablePath?{executablePath}:{}),
     env:withoutWayland({...process.env,RIFT_FRAME_NO_ONLINE_LIBRARY:'1',RIFT_FRAME_DEV_RUNTIME:'',RIFT_FRAME_CLI_DIR:path.join(config,'bin'),RIFT_FRAME_TELA_ENGINE:'',
-      RIFT_FRAME_UPDATE_URL:'https://127.0.0.1:9/latest.json',XDG_CONFIG_HOME:config,
+      RIFT_FRAME_UPDATE_URL:'https://127.0.0.1:9/latest.json',RIFT_FRAME_UPDATE_CONFIG:updateConfig('unreachable'),XDG_CONFIG_HOME:config,
       SLASSGEAR_HOME:path.join(config,'..','slassgear'),...env}),timeout:45_000});
 }
 
