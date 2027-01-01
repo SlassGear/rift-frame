@@ -323,6 +323,37 @@ class ProjectLibraryTest(unittest.TestCase):
         os.utime(aside, (old, old))
         self.assertEqual(library.Mine(folder).rows()[0]["id"], ident)
 
+        # While it cannot go back or be read, it stays for a later start, however old it is.
+        aside.mkdir(exist_ok=True)
+        (folder / ident).rename(aside / "old")
+        old = time.time() - 30 * 86400
+        for refused in (mock.patch.object(Path, "rename", side_effect=PermissionError("in use")),
+                        mock.patch.object(library.install, "read_json", side_effect=OSError("the disk does not answer"))):
+            os.utime(aside, (old, old))
+            with refused:
+                self.assertEqual(library.Mine(folder).rows(), [])
+            self.assertTrue((aside / "old" / "entry.json").is_file())
+        os.utime(aside, (old, old))
+        self.assertEqual(library.Mine(folder).rows()[0]["id"], ident)
+        self.assertFalse(aside.exists())
+        mine.changed()
+
+        # Nor is it deleted by the save itself, when neither the new copy nor the old one can take its place.
+        rename, moves = Path.rename, []
+
+        def only_aside(path, target):
+            moves.append(target)
+            if len(moves) > 1:
+                raise PermissionError("held by another program")
+            return rename(path, target)
+
+        with mock.patch.object(mine, "move", only_aside), mock.patch.object(Path, "rename", only_aside), self.assertRaises(PermissionError):
+            self.save_case(name="Lost?", replace=ident)
+        [left] = folder.glob(".case-*")
+        os.utime(left, (time.time() - 120,) * 2)
+        self.assertEqual([row["name"]["en"] for row in library.Mine(folder).rows()], ["Knight base"])
+        mine.changed()
+
         # A case written by a later version this one cannot read is skipped, not fatal to the whole list.
         entry = folder / ident / "entry.json"
         entry.write_text(json.dumps({**json.loads(entry.read_text()), "min_studio": "dev"}))

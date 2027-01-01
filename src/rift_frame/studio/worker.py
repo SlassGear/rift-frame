@@ -17,7 +17,7 @@ import zipfile
 from libkakunouko import KitError
 
 from .. import core, generation, reference, setup, workflow
-from . import cadence, cadence_exchange, canvas, cli_parity, compare, components, estimate, tela, edge_worker, h3_api, home_lock, install, intake, keyframes, library, matte_exchange, motion, pixels, presets, project, reference_motion, references, runtime, shares, takes, updates, web_tools
+from . import cadence, cadence_exchange, canvas, cli_parity, compare, components, estimate, tela, edge_worker, h3_api, home_lock, install, intake, keyframes, library, matte_exchange, motion, pixels, presets, project, reference_motion, references, resources, runtime, shares, takes, updates, web_tools
 from ..motion_ref import graphs as motion_graphs, preview, timeline
 from . import postprocess
 from .aw import chroma, dark_edges
@@ -32,6 +32,7 @@ BACKGROUND_READS = {"state", "asset.path", "intake.asset", "matting.path", "cade
 # Calls to kakunouko that change which weights or packs H3 uses, and those among them that need its files closed.
 KIT_REPLACES = {"repair", "clean", "model.choose", "locations.set", "locations.move"}
 KIT_CLOSES = {"repair", "clean", "locations.move"}
+KIT_CHOOSES = {"model.choose", "locations.set", "locations.move", "bundle.create"}  # A place for files that must stay.
 
 
 class Studio:
@@ -556,12 +557,15 @@ class Studio:
                 if (target / "studio.sqlite").is_file():
                     return self.open(target, locale=locale)
             else:
+                resources.refuse_program_folder(args["path"])
                 target = Path(args["path"]).resolve(strict=True)
             self.library.instantiate_mine(row["id"], target, locale=locale, example=mode == "example", basic=basic,
                                           stop=self.stop.is_set)
             return self.open(target, locale=locale)
         ident = shares.object_id(args["id"])
         revision = args["revision"]
+        if mode == "template":
+            resources.refuse_program_folder(args["path"])
         row = self.library.online(ident, revision)
         example = mode == "example"
         if example:
@@ -772,6 +776,9 @@ class Studio:
 
     def kit_call(self, method, params, progress=None, cancelled=None):
         """One call to kakunouko from the page for models and components, or from a command."""
+        chosen = params.get("path") or params.get("folder")
+        if chosen and (method in KIT_CHOOSES or (method == "bundle.import" and params.get("reference"))):
+            resources.refuse_program_folder(chosen)
         self.components.retry()
         if method == "model.choose":
             call = lambda: self.components.choose_model(**params, cancelled=cancelled)  # noqa: E731
@@ -888,6 +895,8 @@ class Studio:
             if method == "project.new" and "preset" in args:
                 # Built-in characters became cases of the online library.
                 raise ValueError("Characters are no longer built in; start from a case with library.open")
+            if method == "project.new":
+                resources.refuse_program_folder(args["path"])
             if method == "project.new" and args.get("template") == "basic":
                 self.new_basic(args["path"], args.get("locale", "en"))
             else:

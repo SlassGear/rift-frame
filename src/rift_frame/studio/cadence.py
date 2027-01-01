@@ -11,7 +11,6 @@ from math import isqrt
 from pathlib import Path
 import json
 import re
-import shutil
 
 import numpy as np
 from PIL import Image
@@ -145,11 +144,7 @@ def store(p, record, rows):
     else:
         value["edits"].pop(render, None)
         release(p, value)
-    p.set("cadence", value)
-    used, folder = {row["paint"]["file"].split("/")[0] for row in rows or () if "paint" in row}, paint_root(p, render)
-    for old in folder.iterdir() if folder.is_dir() else ():
-        if old.name not in used:
-            shutil.rmtree(old, ignore_errors=True)
+    p.set("cadence", value)  # Repaired pictures that are not used any more stay until the version is deleted.
 
 
 def release(p, value):

@@ -188,6 +188,18 @@ class ProjectFlow(CliCase):
         self.assertEqual((sheet["shown"], sheet["frame_size"]), ([0, 1, 2, 3, 4, 5], [128, 128]))
         with Image.open(sheet["sheet"]) as image:
             self.assertEqual(image.size, (576, 412))
+        before = Path(sheet["sheet"]).read_bytes()
+        self.assertEqual(run("clip", "sheet", version, "--out", sheet["sheet"], "--columns", "2", code=2)["key"], "cli.fileExists")
+        self.assertEqual(Path(sheet["sheet"]).read_bytes(), before)
+        run("clip", "sheet", version, "--out", sheet["sheet"], "--columns", "2", "--force")
+        self.assertNotEqual(Path(sheet["sheet"]).read_bytes(), before)
+        mine = self.root / "mine.json"
+        mine.write_text("mine")
+        for command in (("post", "show", "--profile-out", mine), ("post", "profile", "export", "auto", mine)):
+            self.assertEqual(run(*command, code=2)["key"], "cli.fileExists")
+            self.assertEqual(mine.read_text(), "mine")
+        run("post", "show", "--profile-out", mine, "--force")
+        self.assertNotEqual(mine.read_text(), "mine")
         both = run("clip", "sheet", version, version, "--out", self.root / "both.png", code=2)
         self.assertEqual(both["key"], "compare.count")
         mixed = run("clip", "sheet", version, clip["id"], "--out", self.root / "both.png", code=2)

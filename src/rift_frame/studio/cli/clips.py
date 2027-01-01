@@ -8,7 +8,7 @@ from ..aw import chroma, dark_edges
 from ..messages import Notice
 from ..project import EXPORT_FORMATS
 from . import view
-from .base import DIRECTIONS, command, deletion, directions, group, listed, own_text, pair, path, switch
+from .base import DIRECTIONS, command, deletion, directions, force, free_file, group, listed, own_text, pair, path, switch
 from .projects import waiting
 
 RECIPE = ("loop", "finish", "stabilize", "edge", "repair", "pivot", "regions", "sizes")
@@ -218,6 +218,7 @@ def shown_frames(args, session, text):
 
 
 def sheet(args, session):
+    free_file(args.out, args.force)
     if len(args.clips) > 1:
         return compare_sheet(args, session)
     found, frames, size, processed, file = shown_frames(args, session, args.clips[0])
@@ -528,6 +529,7 @@ def add_commands(sub):
     q.add_argument("clips", nargs="+", metavar="clip",
                    help="Finished version or raw clip id; 2 to 4 of them make one row each, with their differing settings")
     q.add_argument("--out", type=path, required=True, help="PNG to write")
+    force(q)
     q.add_argument("--size", type=int, choices=pixels.SIZES, help="Sprite size (default: the largest)")
     q.add_argument("--every", type=int, help="Show every Nth frame (default: at most 48 frames)")
     q.add_argument("--columns", type=int, help="Frames per row (several versions: moments shown, default 12)")

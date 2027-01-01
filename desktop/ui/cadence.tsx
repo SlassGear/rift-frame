@@ -195,7 +195,9 @@ export function ClipCadence({project,state,actions,render,run,busy}:{project:Pro
         </div></details>
     </div>}
     {custom>0&&<div className="cadence-line"><small>{t('cadence.customHelp')}</small>
-      <Button size="xs" variant="ghost" disabled={busy} onClick={()=>void save('cadence.frames',{render:render.id,frames:null})}>{t('cadence.clear')}</Button></div>}
+      <Button size="xs" variant="ghost" disabled={busy} onClick={()=>{
+        if(!painted||window.confirm(t('cadence.clearConfirm',{count:painted.frames})))void save('cadence.frames',{render:render.id,frames:null});
+      }}>{t('cadence.clear')}</Button></div>}
     {painted&&<small data-testid="cadence-painted">{t('cadence.painted',{count:painted.frames,size:painted.size})}</small>}
     {painted?.old_colours&&<small className="notice" data-testid="cadence-old-colours">{t('cadence.oldColours')}</small>}
     {earlier&&<div className="cadence-line" data-testid="cadence-reuse"><small>{t('cadence.reuseHelp',{version:earlier.version.number})}</small>

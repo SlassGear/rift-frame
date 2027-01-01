@@ -227,6 +227,26 @@ class ApiKeys:
             return {}
         return data if isinstance(data, dict) else {}
 
+    def kept(self):
+        """The keys that a change must keep. Only a missing file has none; a damaged one is renamed first, not replaced."""
+        try:
+            content = self.path.read_bytes()
+        except FileNotFoundError:
+            return {}
+        except OSError as error:
+            raise Notice("api.keysUnreadable", f"Could not read {self.path}, so the key was not saved: {error}", {"path": str(self.path)}) from error
+        try:
+            data = json.loads(content.decode("utf-8"))
+        except ValueError:
+            data = None
+        if isinstance(data, dict):
+            return data
+        number = 1
+        while os.path.lexists(free := self.path.with_name(f"{self.path.name}.old{f'-{number}' if number > 1 else ''}")):
+            number += 1
+        self.path.rename(free)
+        return {}
+
     def get(self, provider):
         return self.stored().get(provider) or None
 
@@ -238,7 +258,7 @@ class ApiKeys:
         key = key.strip()
         if not key.isascii() or any(not char.isprintable() or char.isspace() for char in key):
             raise Notice("api.keyInvalid", "An API key has no spaces or special characters")
-        data = {name: value for name, value in self.stored().items() if name != provider}
+        data = {name: value for name, value in self.kept().items() if name != provider}
         if key:
             data[provider] = key
         part = self.path.with_name(f"{self.path.name}.{uuid.uuid4().hex[:8]}.part")

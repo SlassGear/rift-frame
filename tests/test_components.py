@@ -12,7 +12,7 @@ from libkakunouko import Kit, KitError
 
 import support
 from rift_frame import core, setup
-from rift_frame.studio import components, earlier, install, tela, worker
+from rift_frame.studio import components, earlier, install, resources, tela, worker
 from rift_frame.studio.cli import system
 from rift_frame.studio.messages import Notice
 
@@ -201,6 +201,32 @@ class EarlierVersionTests(ComponentsCase):
         self.serve(found.kit)
         found.kit.install("h3")
         self.assertTrue(components.Models(found).inspect()["ready"])
+
+    def test_the_program_folder_is_refused_for_what_must_stay(self):
+        app, program = self.studio(), self.root / "program"
+        source = program / "resources/studio/source"
+        for folder in (source, source.parent / "skills", program / "mine"):
+            folder.mkdir(parents=True)
+        inside, here = str(program / "mine"), resources.Resources("desktop", source, source.parent / "skills", source.parent)
+        with mock.patch.object(resources, "locate", return_value=here):
+            for method, params in (
+                    ("model.choose", {"component": setup.models()[0]["id"], "path": inside}), ("locations.set", {"kind": "models", "path": inside}),
+                    ("locations.move", {"kind": "models", "path": inside}), ("bundle.create", {"folder": inside}),
+                    ("bundle.import", {"path": inside, "reference": True})):
+                with self.subTest(method), self.assertRaises(Notice) as caught:
+                    app.kit_call(method, params)
+                self.assertEqual(caught.exception.key, "error.programFolder")
+            for method, params in (("project.new", {}), ("project.new", {"template": "basic"}),
+                                   ("library.open", {"id": "case", "revision": 1, "mode": "template"})):
+                with self.subTest(method, **params), self.assertRaises(Notice) as caught:
+                    app.handle(method, {"path": inside, **params})
+                self.assertEqual(caught.exception.key, "error.programFolder")
+            self.assertEqual(list(Path(inside).iterdir()), [])
+            (self.root / "program 2").mkdir()
+            resources.refuse_program_folder(self.root / "program 2")
+        app.handle("project.new", {"path": inside})
+        with mock.patch.object(resources, "locate", return_value=here):
+            app.handle("project.open", {"path": inside})  # One that is there already goes on working.
 
     def test_a_chosen_file_is_waited_for_only_while_its_disk_is_away(self):
         row = setup.models()[0]

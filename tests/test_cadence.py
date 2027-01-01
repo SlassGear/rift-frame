@@ -327,7 +327,7 @@ class ExchangeTests(ProjectCase):
             self.assertEqual(info["frames"][1]["region"], info["frames"][3]["region"])
             self.assertEqual([frame["duration_ms"] for frame in info["frames"]], [250, 100, 100, 50])
 
-        # Sent again, the repaired picture and the steps are still there; a new edit replaces the old files.
+        # Sent again, the repaired picture and the steps are still there; a new edit does not delete the old files.
         again = self.send(render)
         with zipfile.ZipFile(again) as bundle:
             info = json.loads(bundle.read("beatcel.json"))
@@ -335,9 +335,9 @@ class ExchangeTests(ProjectCase):
         folder = self.p.root / f"assets/{render['id']}/cadence"
         before = list(folder.iterdir())
         self.call("cadence.import", render=render["id"], path=str(self.change(again, lambda info, files: info["steps"].pop())))
-        self.assertEqual((len(list(folder.iterdir())), list(folder.iterdir()) == before), (1, False))
+        self.assertEqual((len(list(folder.iterdir())), set(before) < set(folder.iterdir())), (2, True))
         self.call("cadence.frames", render=render["id"], frames=None)
-        self.assertEqual((list(folder.iterdir()), self.row(render)["painted"]), ([], None))
+        self.assertEqual((len(list(folder.iterdir())), self.row(render)["painted"]), (2, None))
 
     def test_repaired_files_go_with_the_version_and_are_not_taken_over(self):
         source = self.clip()

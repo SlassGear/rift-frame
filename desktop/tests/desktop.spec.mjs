@@ -3309,6 +3309,15 @@ with zipfile.ZipFile(sys.argv[2],'w') as z: [z.writestr(n,d) for n,d in files.it
     await own.screenshot({path:testInfo.outputPath('custom-frames.png')});
     await expect(own.getByTestId('cadence-edit-size')).toBeDisabled();
     await expect(own.getByTestId('cadence-edit-size')).toHaveValue('128');
+    // "Clear" says how many repaired pictures go out of use, and does nothing unless it is confirmed.
+    const clear=async confirm=>{
+      // Electron closes the real box before Playwright can dismiss it, so the page's own question is answered here.
+      await page.evaluate(answer=>{window.confirm=text=>{window.asked=text;return answer;};},confirm);
+      await own.getByRole('button',{name:'Clear',exact:true}).click();
+      expect(await page.evaluate(()=>window.asked)).toContain('no longer be used: 1.');
+    };
+    await clear(false);
+    await expect(own.getByTestId('cadence-custom')).toHaveText('Own frames · 3');
 
     // The large preview shows the repaired picture itself.
     await card(page,'pixel-'+(await state(page)).project.sources[0].id).getByRole('button',{name:'Enlarge'}).last().click();
@@ -3326,6 +3335,11 @@ with zipfile.ZipFile(sys.argv[2],'w') as z: [z.writestr(n,d) for n,d in files.it
     const [clip]=JSON.parse(await readFile(path.join(out,folder,'character.json'),'utf8')).clips;
     expect(clip.variants.map(row=>row.durations_ms)).toEqual(clip.variants.map(()=>[300,100,100]));
     expect(clip.cadence).toMatchObject({custom_frames:true,repaired:{size:128,frames:1}});
+
+    await jump(page,'pixel-'+(await state(page)).project.sources[0].id);
+    await clear(true);
+    await expect(own.getByTestId('cadence-custom')).toHaveCount(0);
+    expect(await readdir(path.join(root,'project','assets',render,'cadence'))).toHaveLength(1);
   } finally {
     await cleanupDesktop(app);
     await rm(root,{recursive:true,force:true,maxRetries:3});
