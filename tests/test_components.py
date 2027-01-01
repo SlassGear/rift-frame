@@ -224,6 +224,12 @@ class EarlierVersionTests(ComponentsCase):
             self.assertEqual(list(Path(inside).iterdir()), [])
             (self.root / "program 2").mkdir()
             resources.refuse_program_folder(self.root / "program 2")
+            for arguments in (["--json", "locations", "set", "--only", "models", inside], ["locations", "move", "models", inside],
+                              ["use", setup.models()[0]["id"], inside + "/a"], ["adopt", "tela", inside], ["bundle", "import", "--reference", inside]):
+                with self.subTest(arguments), mock.patch.object(system.subprocess, "call") as called, self.assertRaises(Notice) as caught:
+                    system.kakunouko(argparse.Namespace(arguments=arguments))
+                self.assertEqual(caught.exception.key, "error.programFolder")
+                called.assert_not_called()
         app.handle("project.new", {"path": inside})
         with mock.patch.object(resources, "locate", return_value=here):
             app.handle("project.open", {"path": inside})  # One that is there already goes on working.

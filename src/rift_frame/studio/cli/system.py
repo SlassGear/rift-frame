@@ -251,9 +251,15 @@ def kakunouko(args):
     """Hand the rest of the line to the program that keeps models and packs, for this app's components."""
     if ("bundle", "create") in zip(args.arguments, args.arguments[1:]):
         raise Notice("cli.usage", "Use `setup bundle FOLDER --create`: it also puts the licenses into the bundle")
+    words = [value for value in args.arguments if not value.startswith("-")]
+    placing = [words[at + 2:][-1:] for at, pair in enumerate(zip(words, words[1:])) if pair in (("locations", "set"), ("locations", "move"))]
+    placing += [words[words.index(name) + 2:][:1] for name in ("use", "adopt") if name in words]
+    if "--reference" in args.arguments:
+        placing.append(words[-1:])
+    for folder in (folder for found in placing for folder in found):
+        resources.refuse_program_folder(folder)
     # What an earlier version installed must be known to it, before it moves, removes or downloads anything.
     found = components.Components(resources.default_home())
-    words = [value for value in args.arguments if not value.startswith("-")]
     # `use MODEL [FILE]` chooses a file, or forgets the choice.
     values = words[words.index("use") + 1:] if "use" in words else []
     choice, file, used = values[0] if values and values[0] in found.pinned else None, "".join(values[1:2]), None

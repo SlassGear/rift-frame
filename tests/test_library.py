@@ -286,6 +286,17 @@ class ProjectLibraryTest(unittest.TestCase):
         with self.assertRaises(Notice):
             self.studio.dispatch("library.save", {"project": stranger.get("id"), "case": {"name": "x", "replace": ident}})
 
+    def test_a_project_opened_from_an_example_outlives_its_case(self):
+        ident = self.save_case(example=True)
+        root = self.open_mine(ident, "example").root
+        (root / "my work.txt").write_text("mine")
+        self.studio.open(self.author.root)
+        self.save_case(name="Without example", replace=ident)
+        self.assertEqual((root / "my work.txt").read_text(), "mine")
+        self.studio.dispatch("library.remove", {"id": ident})
+        self.assertEqual((root / "my work.txt").read_text(), "mine")
+        self.assertTrue((root / "studio.sqlite").is_file())
+
     def test_saved_case_keeps_pictures_borrowed_from_a_template(self):
         self.put()
         self.studio.dispatch("library.refresh", {})

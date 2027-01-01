@@ -533,16 +533,8 @@ class Studio:
         return None
 
     def mine_example(self, row):
+        """The project an example of a saved case is opened in. It stays when the case goes: the user may have worked in it."""
         return self.home / "examples" / "mine" / f"{row['id'][2:18]}-{row['results']['sha256'][:16]}"
-
-    def drop_examples(self, row):
-        """Finished copies opened from a case that is gone, or whose finished versions changed, are not opened again."""
-        keep = self.mine_example(row) if "results" in row else None
-        with self.lock:
-            active = self.active.root.resolve() if self.active else None
-        for folder in (self.home / "examples" / "mine").glob(f"{row['id'][2:18]}-*"):
-            if folder != keep and folder.resolve() != active:
-                web_tools.remove_tree(folder, attempts=1)
 
     def open_library(self, args):
         locale, mode, basic = args.get("locale", "en"), args["mode"], args.get("basic") is True
@@ -860,7 +852,6 @@ class Studio:
             with self.library.operation(self.stop.is_set, "library.saving") as cancelled:
                 row = self.library.mine.save(store, info, self.share_recipe, traits=self.template_traits(store),
                                              cancelled=cancelled)
-            self.drop_examples(row)
             return row["id"]
         if method == "library.import":
             try:
@@ -878,7 +869,6 @@ class Studio:
             ident = project.assert_id(args["id"])
             with self.library.operation(self.stop.is_set, "library.removing"):
                 self.library.mine.remove(ident)
-            self.drop_examples({"id": ident})
             return True
         if method == "h3.check":
             try:
