@@ -1,4 +1,5 @@
-!include "${PROJECT_DIR}/node_modules/@slassgear/libkakunouko-electron/nsis/keep-files.nsh"
+; With backslashes: makensis for Windows does not find it otherwise.
+!include "${PROJECT_DIR}\node_modules\@slassgear\libkakunouko-electron\nsis\keep-files.nsh"
 
 ; Removes the command-line tool that Settings installed (cli-install.cjs). An upgrade also runs the old uninstaller,
 ; and must leave it alone. $LOCALAPPDATA follows the shell context, which a per-machine installation changes.
