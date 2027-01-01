@@ -2425,10 +2425,14 @@ test('an update waits for unsaved edits and running work, and one that fails lea
     const Module=require('node:module'), load=Module._load;
     Module._load=function(request,...rest){
       if(!request.endsWith('libkakunouko-electron.cjs'))return load.call(this,request,...rest);
-      return {createUpdater:({busy})=>{
+      return {createUpdater:({busy,shutdown})=>{
         const asked=globalThis.askedToInstall=[];
         return {state:{state:'ready',version:'99.0.0'},notices:[],onChange(){},check:async()=>{},previous:async()=>null,
-          installAndRestart:async()=>{asked.push(await busy());}};
+          installAndRestart:async()=>{
+          const reason=await busy();
+          asked.push(reason);
+          if(reason===null&&globalThis.installerFails)await shutdown();
+        }};
       }};
     };`);
   const held=new Set();
@@ -2464,10 +2468,63 @@ test('an update waits for unsaved edits and running work, and one that fails lea
     // The worker starts nothing new once it said that nothing runs; after the failed update it must work again.
     await expect.poll(install).toBe(null);
     expect(await kit(3,'locations.get',{})).toMatchObject({result:{}});
+
+    // Edits that were given up for an update that was then not installed are still asked about.
+    await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_,options)=>{globalThis.question=options;return {response:globalThis.answer};};globalThis.answer=1;});
+    await page.evaluate(()=>window.studio.pendingEdits({project:'edited'}));
+    expect(await install()).toBe(null);
+    await app.evaluate(()=>{globalThis.question=null;globalThis.answer=2;});
+    await app.evaluate(({app})=>app.quit());
+    await expect.poll(()=>app.evaluate(()=>globalThis.question?.message)).toBe('Save your edits before leaving this project?');
+    expect(await kit(4,'locations.get',{})).toMatchObject({result:{}});
+
+    // An installer that does not start: the app says so and comes back, also after an exit that was stopped before.
+    await app.evaluate(({app})=>{globalThis.installerFails=true;globalThis.answer=1;app.relaunch=()=>console.log('relaunched');});
+    const said=[];
+    app.on('console',message=>said.push(message.text()));
+    const closed=app.waitForEvent('close');
+    await page.evaluate(()=>{void window.studio.update('installAndRestart');});
+    await closed;
+    expect(said).toContain('relaunched');
   } finally {
     await cleanupDesktop(app);
     for(const response of held)response.destroy();
     server.close();
+    await rm(root,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
+test('the program is back after an update that broke while it replaced it',async()=>{
+  test.skip(process.platform!=='linux','Only an AppImage is replaced by the app itself');
+  const root=await mkdtemp(path.join(tmpdir(),'rift-frame-put-back-'));
+  const program=path.join(root,'Rift Frame.AppImage'), second=`${program}.before-update`;
+  const hook=path.join(root,'hook.cjs');
+  await writeFile(hook,`globalThis.keepProgram=require(${JSON.stringify(path.resolve(import.meta.dirname,'../updates.cjs'))}).keepProgram;`);
+  await writeFile(program,'old');
+  let app;
+  try {
+    app=await launch(root,process.env,['-r',hook]);
+    const keep=()=>app.evaluate((_,program)=>{globalThis.putBack=globalThis.keepProgram(program);},program);
+    await keep();
+    await rm(program);
+    await writeFile(program,'half');
+    await app.evaluate(()=>globalThis.putBack());
+    expect(await readFile(program,'utf8')).toBe('old');
+    expect(existsSync(second)).toBe(false);
+    // Installed: the new one stays.
+    await keep();
+    await rm(program);
+    await writeFile(program,'new');
+    await app.evaluate(({autoUpdater})=>{autoUpdater.emit('before-quit-for-update');globalThis.putBack();});
+    expect(await readFile(program,'utf8')).toBe('new');
+    expect(existsSync(second)).toBe(false);
+    // A file of that name that the user has is left alone.
+    await writeFile(second,'mine');
+    await keep();
+    await app.evaluate(()=>globalThis.putBack());
+    expect(await readFile(second,'utf8')).toBe('mine');
+  } finally {
+    await cleanupDesktop(app);
     await rm(root,{recursive:true,force:true,maxRetries:3});
   }
 });

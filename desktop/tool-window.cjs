@@ -152,7 +152,7 @@ function webTool(name, {call, text, preload}) {
     }
   }
 
-  return {open, close: () => active && finish({status: 'cancelled'})};
+  return {open, close: () => active && finish({status: 'cancelled'}), get busy() {return opening || !!active;}};
 }
 
 module.exports = {webTool};

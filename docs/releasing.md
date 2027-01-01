@@ -55,7 +55,7 @@
 1. `content/downloads.json` 的 `h3-character-studio`：改版本、标签、资产名和离线包说明，在说明列表里加一条以 `<版本>：` 开头的中文更新说明。0.15.1 及更早版本的新版本提示会读这一条。
 2. `node scripts/build.mjs --refresh`，`node scripts/release-records.mjs hash` 算出 SHA-512，再运行 `node scripts/site-files.mjs upload`，由服务器直接从 GitHub 下载安装包到本站直链。更新记录 `downloads/rift-frame/release.json` 由构建生成，部署后格纳库和应用内更新（0.15.2 起）就会向用户提供新版。
 3. 先 `git fetch` 并基于最新的 `origin/main` 重建，再提交、推送、运行 `bash scripts/deploy.sh`。其他工具的会话也会改这个站点，用 `magi-dock sessions` 看有没有人正在部署。
-4. 核对线上：`latest.json` 是新版本；三个本站直链能下载，大小和 Release 一致。
+4. 核对线上：`latest.json` 和 `downloads/rift-frame/release.json` 都是新版本；三个本站直链能下载，大小和 Release 一致。
 5. 网盘还没传完时，可以先更新安装包，离线包那一项写明哪个网盘正在上传、暂用联网补齐，传完再改。
 6. 两个网盘都核对无误、官网也指向新版后，请两个助手删除旧版的 `rift-frame-offline-<旧版本>-windows` 子文件夹。只删子文件夹，删掉总文件夹会让分享链接失效。助手会在自己的会话里请用户确认，删完要再核对一次新版。
 

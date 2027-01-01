@@ -70,6 +70,9 @@ let workerReady;
 const started = new Promise(resolve => {workerReady = resolve;});
 let pendingEdits = null;
 let invalidRaw = false;
+// While an update is being installed: the edits that the user has given up for it.
+let givenUp;
+let leaving = false;
 let next = 0;
 const pending = new Map();
 const maxRequest = 4 * 1024**2;
@@ -356,15 +359,15 @@ async function confirmEdits() {
 
 /** Restarts into the update once no task runs, and no unsaved edit would be lost. */
 async function installUpdate() {
-  if (exitFlow || !await settleEdits()) return;
-  pendingEdits = null;
-  invalidRaw = false;
-  let leaving = false;
-  app.once('before-quit', () => {leaving = true;});
+  if (exitFlow || givenUp || !await settleEdits()) return;
+  // Still there for the exit that follows when nothing is installed.
+  givenUp = {edits: pendingEdits, raw: invalidRaw};
   try {
     await updates.installAndRestart();
   } catch (error) {
     console.error('Update failed:', error.message);
+  } finally {
+    givenUp = undefined;
   }
   if (!readyToQuit) {
     // Nothing was installed, and the worker may still refuse new work since busyWork.
@@ -374,18 +377,37 @@ async function installUpdate() {
   // An installer that could not start is not always reported as an error. Without its worker the window is of no use.
   await new Promise(resolve => setTimeout(resolve, 1000));
   if (leaving) return;
-  // The program inside an AppImage is gone once the app has quit.
-  app.relaunch(process.env.APPIMAGE ? {execPath: process.env.APPIMAGE, args: []} : {});
+  updates.putBack();
+  await dialog.showMessageBox(win, {type: 'error', title: 'Rift Frame', message: prefs.text('update.notInstalled'),
+    detail: prefs.text('update.notInstalledDetail'), noLink: true});
+  // app.relaunch cannot start an AppImage: its helper may not mount anything.
+  const image = process.env.APPIMAGE;
+  if (image) app.once('quit', () => spawn(image, [], {detached: true, stdio: 'ignore'}).unref());
+  else app.relaunch();
   app.quit();
+}
+
+/** What the user would lose, apart from the edits they have just given up. */
+function unfinished() {
+  if (pendingEdits && pendingEdits !== givenUp?.edits || invalidRaw && !givenUp?.raw) return 'edits';
+  return matting?.busy || timing?.busy ? 'task' : null;
 }
 
 /** Why the update has to wait. Once it need not, the worker starts no new task. */
 async function busyWork() {
-  if (pendingEdits || invalidRaw) return 'edits';
+  const reason = unfinished();
+  if (reason) return reason;
   const activity = await call('shutdown.prepare', {}, 1900).catch(() => ({busy: Boolean(alive())}));
   if (!activity.busy) return null;
   await call('shutdown.abort', {}, 1800).catch(() => {});
   return 'task';
+}
+
+async function endForUpdate() {
+  // The file is checked between busyWork and this, and the user may have gone on working.
+  if (unfinished()) throw new Error('Something was changed meanwhile');
+  await endWorker(false, false);
+  app.once('before-quit', () => {leaving = true;});
 }
 
 function checkSender(event) {
@@ -475,7 +497,7 @@ function startApp() {
     // The cancelled call itself answers.
     worker.stdin.write(JSON.stringify({method: 'kit.cancel', params: {id: kitCalls.get(number)}}) + '\n');
   });
-  updates = appUpdates({kitCall, busy: busyWork, shutdown: () => endWorker(false, false),
+  updates = appUpdates({kitCall, busy: busyWork, shutdown: endForUpdate,
     changed: () => win && !win.isDestroyed() && win.webContents.send('studio:update-changed')});
   // The same age as the check of the website (update-notice.tsx).
   if (updates && prefs.get().updateCheck) void started.then(() => updates.check(6 * 3600));
