@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -195,12 +196,13 @@ class Mine:
             return
         for folder, age in leftovers:
             old = folder / "old"
-            try:
-                ident = install.read_json(old / "entry.json")["id"]
-                if age > 60 and not self.folder(ident).exists():
-                    old.rename(self.folder(ident))
-            except (OSError, ValueError, TypeError, KeyError):
-                pass
+            if folder.name.startswith(".case-") and os.path.lexists(old):
+                try:
+                    place = self.folder(install.read_json(old / "entry.json")["id"])
+                    if age > 60 and not place.exists():
+                        old.rename(place)
+                except (OSError, ValueError, TypeError, KeyError):
+                    continue  # It may be the only copy of the case; the next start tries again.
             if age > STALE_STAGING:
                 remove_tree(folder, attempts=1)
 
@@ -256,12 +258,13 @@ class Mine:
     def staging(self, ident):
         """A case appears whole or not at all; a replaced case is swapped in after the new copy is complete."""
         self.root.mkdir(parents=True, exist_ok=True)
+        target = self.folder(ident)
         temp = Path(tempfile.mkdtemp(prefix=".case-", dir=self.root))
+        old = temp / "old"
         try:
             stage = temp / "case"
             stage.mkdir()
             yield stage
-            target, old = self.folder(ident), temp / "old"
             if target.exists():
                 self.move(target, old)
             try:
@@ -272,8 +275,9 @@ class Mine:
                 raise
             self.changed()
         finally:
-            # Left behind when it cannot be removed now; `recover` clears it at the next start.
-            remove_tree(temp)
+            # Left behind when it cannot be removed now, or when the replaced case could not go back: `recover` sees to both.
+            if target.exists() or not old.exists():
+                remove_tree(temp)
 
     def write(self, stage, row):
         core.write_json(stage / "entry.json", row)

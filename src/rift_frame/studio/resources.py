@@ -34,6 +34,18 @@ def locate(source=None, prefix=None):
     return Resources("wheel", source, Path(prefix or sys.prefix) / "share/rift-frame/skills")
 
 
+def refuse_program_folder(folder):
+    """Called for a folder the user chooses for projects or models. One that is in use already goes on working."""
+    here = locate()
+    studio = here.source.parent
+    if here.kind != "desktop" or studio.parent.name != "resources":
+        return
+    program, chosen = studio.parents[1], Path(os.path.realpath(folder))
+    if any(place.exists() and place.samefile(program) for place in (chosen, *chosen.parents)):
+        raise Notice("error.programFolder", f"{folder} is inside the program folder of Rift Frame, which is only for the program's "
+                     f"own files. Choose a folder outside {program}", {"path": str(folder), "program": str(program)})
+
+
 def user_data():
     """The folder Electron keeps per-user application data in."""
     if os.name == "nt":

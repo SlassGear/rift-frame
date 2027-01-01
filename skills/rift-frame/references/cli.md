@@ -2,6 +2,9 @@
 
 Every command beside what it does in the desktop app. Options: `rift-frame <command> --help`.
 
+`clip sheet --out`, `post show --profile-out` and `post profile export` refuse a file that exists: choose another name. `--force`
+replaces it, so only use that for a file you wrote yourself.
+
 ## Projects and references
 
 | Command | Desktop app | Notes |

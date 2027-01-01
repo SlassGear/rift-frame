@@ -13,7 +13,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 50
     defaults:
       run:
         shell: bash
@@ -69,6 +69,14 @@ jobs:
           if (-not (Test-Path $env:RIFT_FRAME_TEST_EXECUTABLE)) { throw 'Installed executable not found' }
           npm --prefix desktop test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: The user's files in the program folder survive an update from published versions and uninstalling
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for tag in v0.14.1 v0.15.0; do gh release download "$tag" -p 'Rift-Frame-*-win-x64.exe' -D "$RUNNER_TEMP/older"; done
+          node desktop/node_modules/@slassgear/libkakunouko-electron/nsis/check-installer.mjs desktop/release/Rift-Frame-*-win-x64.exe "$RUNNER_TEMP"/older/*.exe
       - name: Stage the tested installer with its checksum
         run: |
           set -euo pipefail

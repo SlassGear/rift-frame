@@ -111,6 +111,21 @@ class H3ApiTests(unittest.TestCase):
         self.pack = mock.Mock()
         self.pack.tools_dir.return_value = self.root / "bin"
 
+    def test_a_key_is_never_saved_over_a_file_that_could_not_be_read(self):
+        self.keys.set("minimax", "another-key")
+        before = self.keys.path.read_bytes()
+        with mock.patch.object(Path, "read_bytes", side_effect=OSError("the disk does not answer")), \
+                mock.patch.object(Path, "read_text", side_effect=OSError("the disk does not answer")), \
+                self.assertRaises(Notice) as caught:
+            self.keys.set("custom", "new")
+        self.assertEqual((caught.exception.key, self.keys.path.read_bytes()), ("api.keysUnreadable", before))
+
+        for name in ("api-keys.json.old", "api-keys.json.old-2"):
+            self.keys.path.write_text('{"minimax": "another-key"')
+            self.keys.set("custom", "new")
+            self.assertEqual((self.root / name).read_text(), '{"minimax": "another-key"')
+            self.assertEqual(self.keys.stored(), {"custom": "new"})
+
     def spec(self, frames=56, **settings):
         path = self.root / "master.png"
         Image.new("RGBA", (64, 96), "navy").save(path)

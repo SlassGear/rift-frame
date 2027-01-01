@@ -104,6 +104,15 @@ def execute(args):
         worker.close()
 
 
+def force(q):
+    q.add_argument("--force", action="store_true", help="Replace the file when it is there already")
+
+
+def free_file(file, force):
+    if not force and Path(file).exists():
+        raise Notice("cli.fileExists", f"{file} already exists. Choose another name, or add --force to replace it", {"path": str(file)})
+
+
 def own_text(value):
     """Prompt parts and similar text: `@file` reads a file and `-` reads stdin."""
     if value == "-":

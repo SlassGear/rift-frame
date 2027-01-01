@@ -6,7 +6,7 @@ from .. import pixels
 from ..messages import Notice
 from ..postprocess import engine
 from . import view
-from .base import command, group, pair, path, switch
+from .base import command, force, free_file, group, pair, path, switch
 
 
 def described(value):
@@ -18,6 +18,8 @@ def described(value):
 
 
 def show(args, session):
+    if args.profile_out:
+        free_file(args.profile_out, args.force)
     result = described(session.call("post.state"))
     if args.profile_out:
         Path(args.profile_out).write_text(json.dumps(result["profile"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -108,6 +110,7 @@ def import_profile(args, session):
 
 
 def export_profile(args, session):
+    free_file(args.file, args.force)
     session.call("post.profile.export", profile=profile_row(session, args.profile)["profile"], path=args.file)
     return {"file": args.file}
 
@@ -124,6 +127,7 @@ def add_commands(sub):
     g = group(sub, "post", "One palette for all finished sprites of a character", "post show")
     q = command(g, "show", show, "Show palette settings and the colors they produce", "post show")
     q.add_argument("--profile-out", type=path, help="Also write the profile JSON here, for editing")
+    force(q)
     q = command(g, "set", set_post, "Turn the palette pass on or off and choose its profile", "post set --on --profile auto")
     switch(q, "on", "Apply the palette to previews and exports", dest="enabled", off="off")
     add_source(q)
@@ -158,3 +162,4 @@ def add_commands(sub):
     q = command(g, "export", export_profile, "Write a saved profile to a file", "post profile export Moon moon.json", project=False)
     q.add_argument("profile", help="Profile id or name")
     q.add_argument("file", type=path, help="File to write")
+    force(q)

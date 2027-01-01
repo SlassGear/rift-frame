@@ -1,5 +1,6 @@
 """Weights and packs through kakunouko, and what versions before it left on the computer."""
 import argparse
+import contextlib
 import os
 from pathlib import Path
 import tempfile
@@ -12,7 +13,7 @@ from libkakunouko import Kit, KitError
 
 import support
 from rift_frame import core, setup
-from rift_frame.studio import components, earlier, install, tela, worker
+from rift_frame.studio import components, earlier, install, resources, tela, worker
 from rift_frame.studio.cli import system
 from rift_frame.studio.messages import Notice
 
@@ -201,6 +202,48 @@ class EarlierVersionTests(ComponentsCase):
         self.serve(found.kit)
         found.kit.install("h3")
         self.assertTrue(components.Models(found).inspect()["ready"])
+
+    def test_the_program_folder_is_refused_for_what_must_stay(self):
+        app, program = self.studio(), self.root / "program"
+        source = program / "resources/studio/source"
+        for folder in (source, source.parent / "skills", program / "mine"):
+            folder.mkdir(parents=True)
+        inside, here = str(program / "mine"), resources.Resources("desktop", source, source.parent / "skills", source.parent)
+        with mock.patch.object(resources, "locate", return_value=here):
+            for method, params in (
+                    ("model.choose", {"component": setup.models()[0]["id"], "path": inside}), ("locations.set", {"kind": "models", "path": inside}),
+                    ("locations.move", {"kind": "models", "path": inside}), ("bundle.create", {"folder": inside}),
+                    ("bundle.import", {"path": inside, "reference": True})):
+                with self.subTest(method), self.assertRaises(Notice) as caught:
+                    app.kit_call(method, params)
+                self.assertEqual(caught.exception.key, "error.programFolder")
+            for method, params in (("project.new", {}), ("project.new", {"template": "basic"}),
+                                   ("library.open", {"id": "case", "revision": 1, "mode": "template"})):
+                with self.subTest(method, **params), self.assertRaises(Notice) as caught:
+                    app.handle(method, {"path": inside, **params})
+                self.assertEqual(caught.exception.key, "error.programFolder")
+            self.assertEqual(list(Path(inside).iterdir()), [])
+            (self.root / "program 2").mkdir()
+            resources.refuse_program_folder(self.root / "program 2")
+            for arguments in (["--json", "locations", "set", "--only", "models", inside], ["locations", "move", "models", inside],
+                              ["use", setup.models()[0]["id"], inside + "/a"], ["adopt", "tela", inside], ["bundle", "import", "--reference", inside],
+                              ["locations", "set", "models", inside, "--app", "rift-frame"], ["locations", "set", inside, "--app", "rift-frame", "models"],
+                              ["bundle", "import", inside, "--reference", "--app", "rift-frame"], ["use", setup.models()[0]["id"], "--app", "rift-frame", inside + "/a"]):
+                with self.subTest(arguments), mock.patch.object(system.subprocess, "call") as called, self.assertRaises(Notice) as caught:
+                    system.kakunouko(argparse.Namespace(arguments=arguments))
+                self.assertEqual(caught.exception.key, "error.programFolder")
+                called.assert_not_called()
+            outside = str(self.root / "program 2")
+            with contextlib.chdir(inside), mock.patch.object(resources, "refuse_program_folder", side_effect=lambda folder: looked.append(folder)):
+                for arguments, expected in ((["locations", "set", "models", outside, "--app", "rift-frame"], [outside]), (["locations", "set", "models", "new"], ["new"]),
+                                            (["locations"], []), (["use", "x"], []), (["bundle", "import", inside], [])):
+                    looked = []
+                    with self.subTest(arguments), mock.patch.object(system.components, "Components", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+                        system.kakunouko(argparse.Namespace(arguments=arguments))
+                    self.assertEqual(looked, expected)
+        app.handle("project.new", {"path": inside})
+        with mock.patch.object(resources, "locate", return_value=here):
+            app.handle("project.open", {"path": inside})  # One that is there already goes on working.
 
     def test_a_chosen_file_is_waited_for_only_while_its_disk_is_away(self):
         row = setup.models()[0]

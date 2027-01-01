@@ -17,7 +17,7 @@ import zipfile
 from libkakunouko import KitError
 
 from .. import core, generation, reference, setup, workflow
-from . import cadence, cadence_exchange, canvas, cli_parity, compare, components, estimate, tela, edge_worker, h3_api, home_lock, install, intake, keyframes, library, matte_exchange, motion, pixels, presets, project, reference_motion, references, runtime, shares, takes, updates, web_tools
+from . import cadence, cadence_exchange, canvas, cli_parity, compare, components, estimate, tela, edge_worker, h3_api, home_lock, install, intake, keyframes, library, matte_exchange, motion, pixels, presets, project, reference_motion, references, resources, runtime, shares, takes, updates, web_tools
 from ..motion_ref import graphs as motion_graphs, preview, timeline
 from . import postprocess
 from .aw import chroma, dark_edges
@@ -32,6 +32,7 @@ BACKGROUND_READS = {"state", "asset.path", "intake.asset", "matting.path", "cade
 # Calls to kakunouko that change which weights or packs H3 uses, and those among them that need its files closed.
 KIT_REPLACES = {"repair", "clean", "model.choose", "locations.set", "locations.move"}
 KIT_CLOSES = {"repair", "clean", "locations.move"}
+KIT_CHOOSES = {"model.choose", "locations.set", "locations.move", "bundle.create"}  # A place for files that must stay.
 
 
 class Studio:
@@ -532,16 +533,8 @@ class Studio:
         return None
 
     def mine_example(self, row):
+        """The project an example of a saved case is opened in. It stays when the case goes: the user may have worked in it."""
         return self.home / "examples" / "mine" / f"{row['id'][2:18]}-{row['results']['sha256'][:16]}"
-
-    def drop_examples(self, row):
-        """Finished copies opened from a case that is gone, or whose finished versions changed, are not opened again."""
-        keep = self.mine_example(row) if "results" in row else None
-        with self.lock:
-            active = self.active.root.resolve() if self.active else None
-        for folder in (self.home / "examples" / "mine").glob(f"{row['id'][2:18]}-*"):
-            if folder != keep and folder.resolve() != active:
-                web_tools.remove_tree(folder, attempts=1)
 
     def open_library(self, args):
         locale, mode, basic = args.get("locale", "en"), args["mode"], args.get("basic") is True
@@ -556,12 +549,15 @@ class Studio:
                 if (target / "studio.sqlite").is_file():
                     return self.open(target, locale=locale)
             else:
+                resources.refuse_program_folder(args["path"])
                 target = Path(args["path"]).resolve(strict=True)
             self.library.instantiate_mine(row["id"], target, locale=locale, example=mode == "example", basic=basic,
                                           stop=self.stop.is_set)
             return self.open(target, locale=locale)
         ident = shares.object_id(args["id"])
         revision = args["revision"]
+        if mode == "template":
+            resources.refuse_program_folder(args["path"])
         row = self.library.online(ident, revision)
         example = mode == "example"
         if example:
@@ -772,6 +768,9 @@ class Studio:
 
     def kit_call(self, method, params, progress=None, cancelled=None):
         """One call to kakunouko from the page for models and components, or from a command."""
+        chosen = params.get("path") or params.get("folder")
+        if chosen and (method in KIT_CHOOSES or (method == "bundle.import" and params.get("reference"))):
+            resources.refuse_program_folder(chosen)
         self.components.retry()
         if method == "model.choose":
             call = lambda: self.components.choose_model(**params, cancelled=cancelled)  # noqa: E731
@@ -853,7 +852,6 @@ class Studio:
             with self.library.operation(self.stop.is_set, "library.saving") as cancelled:
                 row = self.library.mine.save(store, info, self.share_recipe, traits=self.template_traits(store),
                                              cancelled=cancelled)
-            self.drop_examples(row)
             return row["id"]
         if method == "library.import":
             try:
@@ -871,7 +869,6 @@ class Studio:
             ident = project.assert_id(args["id"])
             with self.library.operation(self.stop.is_set, "library.removing"):
                 self.library.mine.remove(ident)
-            self.drop_examples({"id": ident})
             return True
         if method == "h3.check":
             try:
@@ -888,6 +885,8 @@ class Studio:
             if method == "project.new" and "preset" in args:
                 # Built-in characters became cases of the online library.
                 raise ValueError("Characters are no longer built in; start from a case with library.open")
+            if method == "project.new":
+                resources.refuse_program_folder(args["path"])
             if method == "project.new" and args.get("template") == "basic":
                 self.new_basic(args["path"], args.get("locale", "en"))
             else:
