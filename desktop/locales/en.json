@@ -1322,7 +1322,7 @@
   "setup.offlineHint": "No network on this computer? Import an offline bundle below.",
   "h3Setup.changing": "Models or the runtime are being changed. H3 is checked again afterwards.",
   "h3Setup.componentsFailed": "Models and the runtime could not be checked.",
-  "update.appPrivacy": "Reads the signed version record, at most every 6 hours. Nothing about you or your projects is sent. Nothing is downloaded or installed until you click.",
+  "update.appPrivacy": "Reads the version record of slassgear.com, at most every 6 hours. Nothing about you or your projects is sent. Nothing is downloaded or installed until you click.",
   "setup.diskAway": "The disk that holds these files is not connected. Connect it, or choose another folder below. Nothing is downloaded again meanwhile.",
   "keyframes.title": "Start, middle and end pictures",
   "keyframes.help": "With only a start picture the motion works as before. Middle and end pictures make the character pass through, or stop in, their poses at those moments.",

@@ -27,7 +27,7 @@ Under **Settings → General**, switch themes (System, Light, Dark, and the opti
 
 On launch, Studio sends a single `GET` request (8-second timeout) to `https://slassgear.com/downloads/h3-character-studio/latest.json` to check the latest release version and short summary. Successful results are cached in `update-check.json` for 6 hours; failures are never cached. The request sends only a generic User-Agent and no user, device, or project data. When a newer version is available, a banner appears with **Open Download Page** (`https://slassgear.com/downloads/#h3-character-studio`), **Skip This Version**, and a session-only dismiss button. Toggle automatic checks or run **Check Now** in **Settings → General → Updates**.
 
-Updating inside the app is built in but not switched on: `desktop/update.json` does not name a release record and its public keys yet, so the notice above is what users see. With them, **Settings → General → Updates** reads a signed release record, downloads when you ask, and installs when you click restart, never while a task runs.
+Updating inside the app is built in but not switched on: `desktop/update.json` does not name a release record yet, so the notice above is what users see. With one, **Settings → General → Updates** reads the release record of slassgear.com, downloads when you ask, checks the SHA-512 in that record, and installs when you click restart, never while a task runs.
 
 ## Creating, Saving & Opening Projects
 

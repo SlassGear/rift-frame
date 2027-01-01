@@ -1,7 +1,7 @@
 import { test, expect, _electron as electron } from '@playwright/test';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { once } from 'node:events';
@@ -2367,22 +2367,18 @@ test('a newer release on slassgear.com shows a notice that only opens the downlo
   }
 });
 
-test('updates inside the app offer only what a pinned key signed',async({},testInfo)=>{
-  test.skip(!!process.env.RIFT_FRAME_TEST_EXECUTABLE,'Only a checkout takes the address and key of a test');
+test('updates inside the app offer only what a valid record names',async({},testInfo)=>{
+  test.skip(!!process.env.RIFT_FRAME_TEST_EXECUTABLE,'Only a checkout takes the address of a test');
   const root=await mkdtemp(path.join(tmpdir(),'rift-frame-updates-'));
-  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
-  const raw=publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('base64');
-  const file=name=>({name,size:1000,sha512:Buffer.alloc(64).toString('base64')});
-  const payload={schema:'slassgear.release',schema_version:1,app:'rift-frame',channel:'site',sequence:1,version:'99.0.0',
+  const file=name=>({name,size:1000,sha512:Buffer.alloc(64).toString('base64'),urls:[`https://slassgear.com/files/${name}`]});
+  const payload={schema:'slassgear.release',schema_version:1,app:'rift-frame',channel:'site',version:'99.0.0',
     published_at:'2027-01-01T00:00:00Z',notes:{'zh-CN':'说明',en:'Export fixes.'},notices:[],
     files:{'windows-x64-nsis':file('Rift-Frame-99.0.0-win-x64.exe'),'linux-x64-appimage':file('Rift-Frame-99.0.0-linux-x64.AppImage')}};
-  const record=(data,signed=data)=>JSON.stringify({payload:Buffer.from(JSON.stringify(data)).toString('base64'),
-    signatures:[{key:'main',signature:sign(null,Buffer.from(JSON.stringify(signed)),privateKey).toString('base64')}]});
-  let served=record({...payload,version:'99.1.0'},payload);
+  let served=JSON.stringify({...payload,app:'tape-deck'});
   const server=createServer((_,response)=>response.end(served)).listen(0,'127.0.0.1');
   await once(server,'listening');
   const config=path.join(root,'update.json');
-  await writeFile(config,JSON.stringify({records:[`http://127.0.0.1:${server.address().port}/latest.json`],downloads:[],keys:{main:raw}}));
+  await writeFile(config,JSON.stringify({records:[`http://127.0.0.1:${server.address().port}/release.json`]}));
   let app;
   try {
     await writeFile(path.join(root,'studio-preferences.json'),JSON.stringify({locale:'en',theme:'light',updateCheck:false}));
@@ -2396,8 +2392,8 @@ test('updates inside the app offer only what a pinned key signed',async({},testI
     // The notice of the website is not shown beside it.
     await expect(settings.getByRole('button',{name:'Check now',exact:true})).toHaveCount(0);
     await updates.getByRole('button',{name:'Check for updates',exact:true}).click();
-    await expect(updates.getByText('The update information failed its signature check.')).toBeVisible();
-    served=record(payload);
+    await expect(updates.getByText('The update information is not valid and was not used.')).toBeVisible();
+    served=JSON.stringify(payload);
     await updates.getByRole('button',{name:'Try again',exact:true}).click();
     await expect(updates.getByText('Version 99.0.0 is available')).toBeVisible();
     await page.screenshot({path:testInfo.outputPath('app-updates.png'),animations:'disabled'});
