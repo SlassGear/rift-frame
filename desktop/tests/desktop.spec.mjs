@@ -2496,6 +2496,7 @@ test('an update waits for unsaved edits and running work, and one that fails lea
 
 test('the program is back after an update that broke while it replaced it',async()=>{
   test.skip(process.platform!=='linux','Only an AppImage is replaced by the app itself');
+  test.skip(!!process.env.RIFT_FRAME_TEST_EXECUTABLE,'A packaged app loads no test hooks');
   const root=await mkdtemp(path.join(tmpdir(),'rift-frame-put-back-'));
   const program=path.join(root,'Rift Frame.AppImage'), second=`${program}.before-update`;
   const hook=path.join(root,'hook.cjs');
