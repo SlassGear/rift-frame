@@ -12,7 +12,7 @@ import urllib.parse
 from .. import core
 from .messages import Notice
 
-RELEASE = "v0.15.1"
+RELEASE = "v0.15.2"
 # Seconds between tries when Windows refuses a file; a virus scan usually lets go within a few of them.
 DENIED_WAITS = (0.5, 1, 2, 3, 4)
 
