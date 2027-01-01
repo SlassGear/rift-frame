@@ -1,13 +1,15 @@
 // Updates of the app itself, through the release record of slassgear.com. kakunouko reads it, and only a file with the
-// SHA-512 in it is installed. While update.json names no record this is off, and the app only tells that slassgear.com
-// has a newer version (update.check of the worker).
+// SHA-512 in it is installed. With no record named this is off, and the app only tells that slassgear.com has a newer
+// version (update.check of the worker).
 const {readFileSync} = require('node:fs');
 const {app} = require('electron');
 
 function settings() {
-  // Only a checkout may take other addresses, for its tests.
-  const other = !app.isPackaged && process.env.RIFT_FRAME_UPDATE_CONFIG;
-  return other ? JSON.parse(readFileSync(other, 'utf8')) : require('./update.json');
+  const other = process.env.RIFT_FRAME_UPDATE_CONFIG;
+  if (!other) return require('./update.json');
+  // For the tests. What an installed app replaces itself with must not depend on its surroundings, so there it only
+  // turns updates off: a test run never reaches the website, nor installs a release over the version under test.
+  return app.isPackaged ? {records: []} : JSON.parse(readFileSync(other, 'utf8'));
 }
 
 /** `kitCall` asks the worker's kakunouko; `busy` and `shutdown` are those of createUpdater. Null while updates are off. */

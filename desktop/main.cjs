@@ -359,16 +359,24 @@ async function installUpdate() {
   if (exitFlow || !await settleEdits()) return;
   pendingEdits = null;
   invalidRaw = false;
+  let leaving = false;
+  app.once('before-quit', () => {leaving = true;});
   try {
     await updates.installAndRestart();
   } catch (error) {
     console.error('Update failed:', error.message);
-    // Without its worker the window is of no use any more.
-    if (readyToQuit) {
-      app.relaunch();
-      app.quit();
-    }
   }
+  if (!readyToQuit) {
+    // Nothing was installed, and the worker may still refuse new work since busyWork.
+    await call('shutdown.abort', {}, 1800).catch(() => {});
+    return;
+  }
+  // An installer that could not start is not always reported as an error. Without its worker the window is of no use.
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  if (leaving) return;
+  // The program inside an AppImage is gone once the app has quit.
+  app.relaunch(process.env.APPIMAGE ? {execPath: process.env.APPIMAGE, args: []} : {});
+  app.quit();
 }
 
 /** Why the update has to wait. Once it need not, the worker starts no new task. */

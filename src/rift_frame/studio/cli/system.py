@@ -435,7 +435,7 @@ def add_commands(sub):
     q = command(g, "sources", sources, "Show or change where downloads come from",
                 "setup sources --models https://huggingface.co", project=False)
     q.add_argument("--models", metavar="URL", help="Use only this address for model weights (default: ModelScope, then hf-mirror, then Hugging Face)")
-    q.add_argument("--runtime", metavar="URL", help="Use only this address for the GPU runtime (default: a GitHub mirror, then GitHub)")
+    q.add_argument("--runtime", metavar="URL", help="Use only this address for the GPU runtime (default: ModelScope, then a GitHub mirror and GitHub)")
     q.add_argument("--default", action="store_true", help="Go back to the automatic sources")
     q = command(g, "models", models, "Set the folder for weights, or download the missing ones", "setup models --folder /data/h3", project=False)
     q.add_argument("--folder", type=path, help="Folder with weights, or for new ones; the folders used so far are still read. All SG tools share this setting")
